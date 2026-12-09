@@ -5,7 +5,8 @@ Monorepo for the NutriLens AI application.
 - `frontend/` — React + TypeScript + Vite (managed with **Yarn**)
 - `backend/` — Python + FastAPI (managed with **uv**)
 
-This is an initial scaffold: it contains only a health check and no business logic.
+This is an early scaffold. It exposes a health check and a mock food-photo analysis
+endpoint (no real analysis or persistence yet).
 
 ## Prerequisites
 
@@ -18,21 +19,26 @@ Do **not** use `npm` or `pip` in this project.
 
 ### 1. Environment variables
 
-Copy the example file and adjust values as needed:
+Each app reads its own env file. Copy the examples and adjust values as needed:
 
 ```bash
-cp .env.example .env
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
 ```
 
-`.env` is gitignored and must never be committed. Both apps read from this single root file
-(the backend via `backend/app/config.py`, the frontend via Vite's `envDir`).
+Both `.env` files are gitignored and must never be committed.
 
-| Variable       | Used by  | Description                        |
-| -------------- | -------- | ---------------------------------- |
-| `APP_NAME`     | backend  | Service name reported by `/health` |
-| `API_HOST`     | backend  | Bind host for the API server       |
-| `API_PORT`     | backend  | Bind port for the API server       |
-| `VITE_API_URL` | frontend | Base URL of the backend API        |
+| File            | Variable       | Description                          |
+| --------------- | -------------- | ------------------------------------ |
+| `backend/.env`  | `APP_NAME`     | Service name reported by `/health`   |
+| `backend/.env`  | `API_HOST`     | Bind host for the API server         |
+| `backend/.env`  | `API_PORT`     | Bind port for the API server         |
+| `backend/.env`  | `CORS_ORIGINS` | Comma-separated allowed CORS origins |
+| `frontend/.env` | `VITE_API_URL` | Base URL of the backend API          |
+
+Backend settings load from `backend/.env` via `backend/app/config.py` (pydantic-settings).
+The frontend loads `frontend/.env` through Vite; only `VITE_`-prefixed variables are exposed
+to the browser, so never place backend secrets in `frontend/.env`.
 
 ### 2. Backend
 
@@ -44,6 +50,12 @@ uv run uvicorn app.main:app --reload
 
 Health check: `GET http://localhost:8000/health` → `{"status": "ok", ...}`
 
+Run the backend tests:
+
+```bash
+uv run pytest
+```
+
 ### 3. Frontend
 
 ```bash
@@ -52,7 +64,19 @@ yarn install
 yarn dev
 ```
 
-App runs at http://localhost:5173 and calls the backend health endpoint.
+App runs at http://localhost:5173: upload a JPEG, PNG, or WebP image (max 10 MB), preview it,
+and send it to the backend for a mock analysis.
+
+## API
+
+| Method | Path             | Description                                            |
+| ------ | ---------------- | ------------------------------------------------------ |
+| GET    | `/health`        | Liveness check                                         |
+| POST   | `/api/v1/analyze` | Multipart `file` upload; returns a mock analysis result |
+
+`POST /api/v1/analyze` accepts `multipart/form-data` with a single `file` field. Allowed types
+are JPEG, PNG, and WebP up to 10 MB. Uploaded images are **not** persisted. Errors:
+`415` unsupported type, `413` too large, `400` empty file.
 
 ## Development commands
 
@@ -61,6 +85,7 @@ App runs at http://localhost:5173 and calls the backend health endpoint.
 | Install deps      | `uv sync`                            | `yarn install`  |
 | Run dev server    | `uv run uvicorn app.main:app --reload` | `yarn dev`    |
 | Lint / typecheck  | `uv run ruff check .`                | `yarn lint`     |
+| Test              | `uv run pytest`                      | —               |
 | Build             | —                                    | `yarn build`    |
 | Preview build     | —                                    | `yarn preview`  |
 
@@ -68,21 +93,29 @@ App runs at http://localhost:5173 and calls the backend health endpoint.
 
 ```
 .
-├── .env.example        # template for environment variables
-├── .env                # local values (gitignored)
 ├── .gitignore
 ├── AGENTS.md           # conventions for contributors and agents
 ├── backend/            # FastAPI service (uv)
+│   ├── .env.example    # backend env template
+│   ├── .env            # backend local values (gitignored)
 │   ├── app/
-│   │   ├── config.py   # settings loaded from root .env
-│   │   └── main.py     # app + /health endpoint
+│   │   ├── config.py   # settings loaded from backend/.env
+│   │   ├── main.py     # app + /health endpoint
+│   │   ├── schemas.py  # Pydantic response models
+│   │   └── routers/    # API route modules (/api/v1/analyze)
+│   ├── tests/          # pytest suite
 │   └── pyproject.toml
 └── frontend/           # React + TS + Vite (Yarn)
+    ├── .env.example    # frontend env template
+    ├── .env            # frontend local values (gitignored)
     ├── src/
+    │   ├── api.ts      # API client + shared types
+    │   └── App.tsx     # upload + preview + result UI
     └── package.json
 ```
 
 ## Security notes
 
 - Never commit `.env` or any real secrets.
-- `.env.example` contains placeholders only.
+- `.env.example` files contain placeholders only.
+- Backend secrets must never be exposed through `VITE_*` variables.

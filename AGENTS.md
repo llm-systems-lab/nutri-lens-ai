@@ -9,7 +9,8 @@ Monorepo with two independent apps:
 - `frontend/` — React + TypeScript + Vite. Package manager: **Yarn**.
 - `backend/` — Python + FastAPI. Package manager: **uv**.
 
-Currently a minimal scaffold (health endpoint only). No business logic yet.
+Currently an early scaffold: a health endpoint and a mock image-analysis endpoint
+(`POST /api/v1/analyze`). No real analysis logic or persistence yet.
 
 ## Tooling rules (important)
 
@@ -20,12 +21,14 @@ Currently a minimal scaffold (health endpoint only). No business logic yet.
 
 ## Environment & secrets
 
-- A single root `.env` holds configuration for both apps. Copy from `.env.example`.
-- `.env` is gitignored. **Never commit `.env` or real secrets.**
-- `.env.example` must only contain placeholder values, kept in sync with the documented
+- Each app has its own env file: `backend/.env` and `frontend/.env`. Copy from the matching
+  `.env.example`.
+- Both `.env` files are gitignored. **Never commit them or real secrets.**
+- `.env.example` files must only contain placeholder values, kept in sync with the documented
   variables.
-- Backend reads env via `backend/app/config.py` (pydantic-settings); frontend reads it via
-  Vite `envDir` (only `VITE_`-prefixed vars are exposed to the client).
+- Backend reads env via `backend/app/config.py` (pydantic-settings); frontend reads
+  `frontend/.env` via Vite. Only `VITE_`-prefixed vars are exposed to the client, so **never
+  put backend secrets in a `VITE_*` variable**.
 
 ## Conventions
 
@@ -43,6 +46,7 @@ Backend (from `backend/`):
 uv sync                                  # install deps
 uv run uvicorn app.main:app --reload     # dev server (port 8000)
 uv run ruff check .                      # lint
+uv run pytest                            # tests
 ```
 
 Frontend (from `frontend/`):
@@ -57,5 +61,6 @@ yarn build          # production build
 ## Before finishing work
 
 - Run the relevant package's lint/typecheck (`uv run ruff check .`, `yarn lint`).
-- Update `README.md` and `.env.example` when changing setup, commands, or variables.
+- Update `README.md` and the relevant `.env.example` when changing setup, commands, or
+  variables.
 - Do not commit unless explicitly asked.
