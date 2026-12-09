@@ -11,39 +11,41 @@ from pydantic import ValidationError
 
 from app.schemas import AgentOutput
 from app.services.errors import AgentError, USDAApiError
-from app.services.usda import FoodMatch, USDAClient
+from app.services.matching import FoodMatcher, MatchDecision
+from app.services.selection import CandidateSelector, DishSelection, IngredientCandidates
+from app.services.usda import AMBIGUOUS_MARGIN, MIN_MATCH_SCORE, FoodMatch, USDAClient
 
 SYSTEM_PROMPT = (
     "You are a nutrition vision assistant. Given a photo of a meal, identify each distinct "
     "dish and its visible ingredients.\n\n"
     "For every ingredient:\n"
     "- Give a short, searchable name.\n"
-    "- Estimate its weight in grams (a positive number).\n"
-    "- Give a confidence score between 0 and 1.\n"
-    "- Call the search_food_nutrition tool and set matched_fdc_id to the fdc_id of the best "
-    "matching USDA FoodData Central entry. If nothing is a reasonable match, set "
-    "matched_fdc_id to null.\n\n"
-    "Only describe food that is actually visible, and only report matches returned by the "
-    "tool. Do not invent nutrition values."
+    "- Classify its preparation state as exactly one of: raw, cooked, dried, canned, unknown.\n"
+    "- Estimate its weight in grams. Portions in photos are hard to judge, so treat this as a "
+    "rough estimate and never claim precise weights.\n"
+    "- Give identification_confidence (0-1): how sure you are about what the food is.\n"
+    "- Give portion_confidence (0-1): how sure you are about the estimated weight. Use a low "
+    "value when the portion is hard to judge.\n\n"
+    "You may call the search_food_nutrition tool to check how a food is described in USDA "
+    "FoodData Central, but the backend performs the final match. Only describe food that is "
+    "actually visible, and never invent nutrition values."
 )
 
 
-def make_search_tool(
-    client: USDAClient, cache: dict[int, FoodMatch]
-) -> BaseTool:
-    """Build the USDA lookup tool and record every match in ``cache`` for later use."""
+def make_search_tool(matcher: FoodMatcher) -> BaseTool:
+    """Build the USDA lookup tool. It returns the deterministic match decision."""
 
     @tool
-    def search_food_nutrition(query: str) -> str:
-        """Search USDA FoodData Central for a food and return up to 5 matches with
-        nutrition values per 100 g (calories, protein, carbs, fat), each with its fdc_id."""
+    def search_food_nutrition(query: str, state: str = "unknown") -> str:
+        """Look up a food in USDA FoodData Central. Returns the match status (matched,
+        unmatched, or ambiguous), the best non-nutrition match if any, and ranked candidates
+        with nutrition per 100 g. Pass the preparation state (raw, cooked, dried, canned, or
+        unknown)."""
         try:
-            matches = client.search(query)
+            decision = matcher.match(query, state)
         except USDAApiError as exc:
             return json.dumps({"error": str(exc)})
-        for match in matches:
-            cache[match.fdc_id] = match
-        return json.dumps([match.model_dump() for match in matches])
+        return json.dumps(decision.model_dump(mode="json"))
 
     return search_food_nutrition
 
@@ -51,16 +53,27 @@ def make_search_tool(
 class FoodVisionAgent:
     """Wraps a LangChain tool-calling agent that recognizes food from an image."""
 
-    def __init__(self, agent: Any, cache: dict[int, FoodMatch]) -> None:
+    def __init__(
+        self, agent: Any, matcher: FoodMatcher, selector: CandidateSelector | None = None
+    ) -> None:
         self._agent = agent
-        self._cache = cache
+        self._matcher = matcher
+        self._selector = selector
 
     @classmethod
     def create(
-        cls, *, usda_client: USDAClient, model_name: str, api_key: str
+        cls,
+        *,
+        usda_client: USDAClient,
+        model_name: str,
+        api_key: str,
+        min_score: float = MIN_MATCH_SCORE,
+        ambiguous_margin: float = AMBIGUOUS_MARGIN,
     ) -> "FoodVisionAgent":
-        cache: dict[int, FoodMatch] = {}
-        search_tool = make_search_tool(usda_client, cache)
+        matcher = FoodMatcher(
+            usda_client, min_score=min_score, ambiguous_margin=ambiguous_margin
+        )
+        search_tool = make_search_tool(matcher)
         model = ChatGoogleGenerativeAI(model=model_name, api_key=api_key)
         agent = create_agent(
             model=model,
@@ -68,7 +81,8 @@ class FoodVisionAgent:
             system_prompt=SYSTEM_PROMPT,
             response_format=ToolStrategy(AgentOutput),
         )
-        return cls(agent, cache)
+        selector = CandidateSelector.create(model_name=model_name, api_key=api_key)
+        return cls(agent, matcher, selector)
 
     def identify(self, image: bytes, content_type: str) -> AgentOutput:
         message = HumanMessage(
@@ -91,10 +105,27 @@ class FoodVisionAgent:
             raise AgentError("Vision agent did not return a structured result.")
         return structured
 
-    def match(self, fdc_id: int | None) -> FoodMatch | None:
-        if fdc_id is None:
+    def resolve(self, name: str, state: str | None = None) -> MatchDecision:
+        """Deterministically match a recognized ingredient against USDA data."""
+        return self._matcher.match(name, state)
+
+    def retrieve(self, name: str, state: str | None = None) -> list[FoodMatch]:
+        """Retrieve the deduplicated USDA candidate pool for an ingredient."""
+        return self._matcher.retrieve(name, state)
+
+    def decide_from_candidates(
+        self, name: str, state: str | None, candidates: list[FoodMatch]
+    ) -> MatchDecision:
+        """Apply the deterministic decision logic to an already-retrieved candidate pool."""
+        return self._matcher.decide_from_candidates(name, state, candidates)
+
+    def select_candidates(
+        self, dish_name: str, ingredients: list[IngredientCandidates]
+    ) -> DishSelection | None:
+        """LLM selection of one candidate per ingredient; None when no selector is configured."""
+        if self._selector is None:
             return None
-        return self._cache.get(fdc_id)
+        return self._selector.select(dish_name, ingredients)
 
     @staticmethod
     def _extract_structured(state: Any) -> AgentOutput | None:

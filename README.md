@@ -38,6 +38,8 @@ Both `.env` files are gitignored and must never be committed.
 | `backend/.env`  | `GOOGLE_API_KEY`| Google AI Studio API key for the vision agent                     |
 | `backend/.env`  | `USDA_API_KEY`  | USDA FoodData Central API key                                     |
 | `backend/.env`  | `USDA_BASE_URL` | USDA FoodData Central base URL (default `https://api.nal.usda.gov/fdc/v1`) |
+| `backend/.env`  | `MATCH_MIN_SCORE` | USDA candidate match threshold (default `1.5`)                  |
+| `backend/.env`  | `MATCH_AMBIGUOUS_MARGIN` | Minimum score lead over the runner-up (default `0.25`)   |
 | `frontend/.env` | `VITE_API_URL`  | Base URL of the backend API                                       |
 
 Backend settings load from `backend/.env` via `backend/app/config.py` (pydantic-settings).
@@ -92,13 +94,45 @@ are JPEG, PNG, and WebP up to 10 MB. Uploaded images are **not** persisted.
 
 1. A LangChain agent (`langchain.agents.create_agent`) backed by `ChatGoogleGenerativeAI`
    receives the image as multimodal input and returns structured output: dishes, ingredients,
-   estimated weights, and per-ingredient confidence.
-2. For each ingredient the agent calls the `search_food_nutrition` tool, which queries the
-   USDA FoodData Central API and returns matching foods with nutrition per 100 g. The agent
-   records the chosen `fdc_id` on each ingredient.
-3. The backend then multiplies the USDA per-100 g values by each ingredient's estimated weight
+   preparation state, estimated weights, and separate identification/portion confidences.
+2. The **backend** retrieves USDA candidates for each ingredient deterministically
+   (`app/services/matching.py`):
+   - rule-based alternative queries are generated (name, state-qualified forms such as
+     `cooked pasta` / `pasta cooked`, synonyms, reversed word order, fallbacks), and the
+     results are merged and deduplicated by FDC ID;
+   - the name is normalized (lowercased, punctuation stripped, aliases expanded such as
+     `mayo` → `mayonnaise`) while the original name is preserved in the response;
+   - candidates are scored by name relevance, food type, preparation state, form, specificity
+     and an unrelated-food penalty (hierarchy-aware, so `fish` is not penalized for `salmon`).
+3. A **single LLM structured call per dish** (`app/services/selection.py`, `ChatGoogleGenerativeAI`)
+   receives the dish name plus every ingredient (original name, food state, estimated weight)
+   and its candidates (FDC ID, description, data type, nutrition per 100 g). It selects **only
+   from the supplied candidates**, or returns `null` when none is suitable. Every selected FDC
+   ID is validated against the real candidate pool in Python; invalid IDs are ignored.
+4. The backend then multiplies the USDA per-100 g values by each ingredient's estimated weight
    and sums dish and overall totals. **All calorie and macro arithmetic is done in Python,
    deterministically** — the model never produces nutrition numbers.
+
+If the LLM selection stage fails, the deterministic matcher decides instead (the safe fallback).
+A `null` selection is not forced into a match: the ingredient is reported as `ambiguous` when
+candidates are near-tied, otherwise `unmatched`.
+
+Notes on the data:
+- Each ingredient carries `food_state` (`raw`, `cooked`, `dried`, `canned`, or `unknown`) and
+  two independent confidences: `identification_confidence` (what the food is) and
+  `portion_confidence` (how sure the weight estimate is). `confidence` is retained as a
+  deprecated alias of `identification_confidence` for API compatibility.
+- `match_status` is `matched`, `unmatched`, or `ambiguous`. Only `matched` sets `matched_fdc_id`
+  / `matched_description`; `ambiguous` means several USDA entries fit too closely to choose.
+- `nutrition_source` records where the values came from (`USDA FoodData Central (<data type>)`).
+- Nutrition is reported **only** when USDA provides a complete set of usable values. When an
+  ingredient has no nutrition (unmatched, ambiguous, or matched-but-incomplete), `nutrition` is
+  `null` and the ingredient is excluded from the totals. USDA values that are negative or
+  non-finite (e.g. a negative "Carbohydrate, by difference") are treated as unavailable — never
+  clamped to zero — and their original nutrient id/name/value is logged for tracing.
+- A dish with any ingredient lacking nutrition is marked `is_partial: true` and lists those
+  names in `missing_ingredients`; the top-level result is likewise `is_partial` with an
+  aggregated `missing_ingredients`. **Partial totals are never presented as complete.**
 
 The response looks like:
 
@@ -112,18 +146,41 @@ The response looks like:
       "ingredients": [
         {
           "name": "chicken breast",
+          "food_state": "cooked",
           "estimated_weight_g": 150,
-          "confidence": 0.9,
+          "identification_confidence": 0.95,
+          "portion_confidence": 0.4,
+          "confidence": 0.95,
+          "match_status": "matched",
           "matched_fdc_id": 171477,
-          "matched_description": "Chicken, broilers or fryers, breast...",
+          "matched_description": "Chicken, broilers or fryers, breast, meat only, cooked, roasted",
+          "nutrition_source": "USDA FoodData Central (SR Legacy)",
           "nutrition_per_100g": { "calories": 165, "protein_g": 31, "carbs_g": 0, "fat_g": 3.6 },
           "nutrition": { "calories": 247.5, "protein_g": 46.5, "carbs_g": 0, "fat_g": 5.4 }
+        },
+        {
+          "name": "lettuce",
+          "food_state": "raw",
+          "estimated_weight_g": 50,
+          "identification_confidence": 0.7,
+          "portion_confidence": 0.25,
+          "confidence": 0.7,
+          "match_status": "unmatched",
+          "matched_fdc_id": null,
+          "matched_description": null,
+          "nutrition_source": null,
+          "nutrition_per_100g": null,
+          "nutrition": null
         }
       ],
-      "nutrition": { "calories": 247.5, "protein_g": 46.5, "carbs_g": 0, "fat_g": 5.4 }
+      "nutrition": { "calories": 247.5, "protein_g": 46.5, "carbs_g": 0, "fat_g": 5.4 },
+      "is_partial": true,
+      "missing_ingredients": ["lettuce"]
     }
   ],
-  "nutrition": { "calories": 247.5, "protein_g": 46.5, "carbs_g": 0, "fat_g": 5.4 }
+  "nutrition": { "calories": 247.5, "protein_g": 46.5, "carbs_g": 0, "fat_g": 5.4 },
+  "is_partial": true,
+  "missing_ingredients": ["lettuce"]
 }
 ```
 
@@ -156,8 +213,8 @@ Errors: `415` unsupported type or content mismatch, `413` too large, `400` empty
 │   │   ├── main.py         # app + /health endpoint
 │   │   ├── schemas.py      # Pydantic models (dishes, ingredients, nutrition)
 │   │   ├── routers/        # API route modules (/api/v1/analyze)
-│   │   └── services/       # LangChain agent, USDA client, deterministic analysis
-│   ├── tests/          # pytest suite (agent + USDA mocked)
+│   │   └── services/       # LangChain agent, USDA client + matcher, deterministic analysis
+│   ├── tests/          # pytest suite (agent, USDA, and matching mocked)
 │   └── pyproject.toml
 └── frontend/           # React + TS + Vite (Yarn)
     ├── .env.example    # frontend env template

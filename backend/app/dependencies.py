@@ -22,5 +22,7 @@ def get_analyzer() -> NutritionAnalyzer:
         usda_client=usda_client,
         model_name=settings.gemini_model,
         api_key=settings.google_api_key,
+        min_score=settings.match_min_score,
+        ambiguous_margin=settings.match_ambiguous_margin,
     )
     return NutritionAnalyzer(agent)

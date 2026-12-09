@@ -2,6 +2,8 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.services.usda import AMBIGUOUS_MARGIN, MIN_MATCH_SCORE
+
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 
@@ -25,6 +27,11 @@ class Settings(BaseSettings):
     # USDA FoodData Central.
     usda_api_key: str = ""
     usda_base_url: str = "https://api.nal.usda.gov/fdc/v1"
+
+    # USDA matching acceptance thresholds (see app/services/usda.py). A candidate must reach
+    # match_min_score to be auto-selected and lead the runner-up by match_ambiguous_margin.
+    match_min_score: float = MIN_MATCH_SCORE
+    match_ambiguous_margin: float = AMBIGUOUS_MARGIN
 
     @property
     def cors_origin_list(self) -> list[str]:

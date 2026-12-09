@@ -3,35 +3,41 @@ from typing import Any
 
 import pytest
 
-from app.schemas import AgentOutput, NutritionValues
+from app.schemas import AgentOutput, FoodState, MatchStatus, NutritionValues
 from app.services.agent import FoodVisionAgent, make_search_tool
 from app.services.errors import AgentError, USDAApiError
-from app.services.usda import FoodMatch
+from app.services.matching import MatchDecision
+from app.services.usda import FoodMatch, USDAClient
 
 
-def _match(
-    fdc_id: int = 1, description: str = "Chicken breast", calories: float = 165.0
-) -> FoodMatch:
-    return FoodMatch(
-        fdc_id=fdc_id,
-        description=description,
-        nutrition_per_100g=NutritionValues(
-            calories=calories, protein_g=31.0, carbs_g=0.0, fat_g=3.6
-        ),
-    )
+def _decision(status: MatchStatus, fdc_id: int | None = None) -> MatchDecision:
+    match = None
+    if fdc_id is not None:
+        match = FoodMatch(
+            fdc_id=fdc_id,
+            description="Chicken breast, roasted",
+            data_type="SR Legacy",
+            nutrition_per_100g=NutritionValues(
+                calories=165.0, protein_g=31.0, carbs_g=0.0, fat_g=3.6
+            ),
+        )
+    return MatchDecision(status=status, query="chicken", match=match)
 
 
-class FakeUSDAClient:
+class FakeMatcher:
     def __init__(
-        self, matches: list[FoodMatch] | None = None, error: Exception | None = None
+        self, decision: MatchDecision | None = None, error: Exception | None = None
     ) -> None:
-        self._matches = matches or []
+        self._decision = decision
         self._error = error
+        self.calls: list[tuple[str, str]] = []
 
-    def search(self, query: str, *, limit: int = 5) -> list[FoodMatch]:
+    def match(self, name: str, state: str | None = None) -> MatchDecision:
+        self.calls.append((name, str(state)))
         if self._error is not None:
             raise self._error
-        return self._matches
+        assert self._decision is not None
+        return self._decision
 
 
 class FakeAgent:
@@ -44,27 +50,36 @@ class FakeAgent:
         return self._state
 
 
-def test_search_tool_caches_matches_and_returns_json() -> None:
-    cache: dict[int, FoodMatch] = {}
-    tool = make_search_tool(FakeUSDAClient(matches=[_match(171477)]), cache)
+def test_search_tool_returns_match_decision_json() -> None:
+    matcher = FakeMatcher(_decision(MatchStatus.MATCHED, fdc_id=171477))
+    tool = make_search_tool(matcher)
 
-    payload = json.loads(tool.invoke({"query": "chicken"}))
+    payload = json.loads(tool.invoke({"query": "chicken", "state": "cooked"}))
 
-    assert payload[0]["fdc_id"] == 171477
-    assert cache[171477].description == "Chicken breast"
+    assert payload["status"] == "matched"
+    assert payload["match"]["fdc_id"] == 171477
+    assert matcher.calls == [("chicken", "cooked")]
 
 
 def test_search_tool_returns_error_json_on_api_failure() -> None:
-    cache: dict[int, FoodMatch] = {}
-    tool = make_search_tool(FakeUSDAClient(error=USDAApiError("boom")), cache)
+    tool = make_search_tool(FakeMatcher(error=USDAApiError("boom")))
 
     payload = json.loads(tool.invoke({"query": "chicken"}))
 
     assert "error" in payload
-    assert cache == {}
 
 
-def test_identify_returns_agent_output_and_exposes_matches() -> None:
+def test_resolve_delegates_to_matcher() -> None:
+    matcher = FakeMatcher(_decision(MatchStatus.AMBIGUOUS))
+    agent = FoodVisionAgent(FakeAgent({"structured_response": None}), matcher)
+
+    decision = agent.resolve("chicken", "cooked")
+
+    assert decision.status is MatchStatus.AMBIGUOUS
+    assert matcher.calls == [("chicken", "cooked")]
+
+
+def test_identify_returns_agent_output() -> None:
     output = AgentOutput.model_validate(
         {
             "dishes": [
@@ -73,21 +88,22 @@ def test_identify_returns_agent_output_and_exposes_matches() -> None:
                     "ingredients": [
                         {
                             "name": "chicken breast",
+                            "food_state": "cooked",
                             "estimated_weight_g": 150,
-                            "confidence": 0.9,
-                            "matched_fdc_id": 171477,
+                            "identification_confidence": 0.95,
+                            "portion_confidence": 0.4,
                         }
                     ],
                 }
             ]
         }
     )
-    agent = FoodVisionAgent(FakeAgent({"structured_response": output}), {171477: _match(171477)})
+    agent = FoodVisionAgent(FakeAgent({"structured_response": output}), FakeMatcher())
 
     result = agent.identify(b"\x89PNG", "image/png")
 
     assert result == output
-    assert agent.match(171477).fdc_id == 171477
+    assert result.dishes[0].ingredients[0].food_state is FoodState.COOKED
 
 
 def test_identify_accepts_dict_structured_output() -> None:
@@ -98,15 +114,16 @@ def test_identify_accepts_dict_structured_output() -> None:
                 "ingredients": [
                     {
                         "name": "lettuce",
+                        "food_state": "raw",
                         "estimated_weight_g": 50,
-                        "confidence": 0.5,
-                        "matched_fdc_id": None,
+                        "identification_confidence": 0.6,
+                        "portion_confidence": 0.2,
                     }
                 ],
             }
         ]
     }
-    agent = FoodVisionAgent(FakeAgent({"structured_response": output}), {})
+    agent = FoodVisionAgent(FakeAgent({"structured_response": output}), FakeMatcher())
 
     result = agent.identify(b"\x89PNG", "image/png")
 
@@ -115,18 +132,42 @@ def test_identify_accepts_dict_structured_output() -> None:
 
 
 def test_identify_raises_when_no_structured_output() -> None:
-    agent = FoodVisionAgent(FakeAgent({"messages": []}), {})
+    agent = FoodVisionAgent(FakeAgent({"messages": []}), FakeMatcher())
     with pytest.raises(AgentError):
         agent.identify(b"\x89PNG", "image/png")
 
 
 def test_identify_raises_on_invalid_structured_output() -> None:
-    agent = FoodVisionAgent(FakeAgent({"structured_response": {"dishes": [{"name": "x"}]}}), {})
+    agent = FoodVisionAgent(
+        FakeAgent({"structured_response": {"dishes": [{"name": "x"}]}}), FakeMatcher()
+    )
     with pytest.raises(AgentError):
         agent.identify(b"\x89PNG", "image/png")
 
 
 def test_identify_raises_when_agent_invocation_fails() -> None:
-    agent = FoodVisionAgent(FakeAgent(RuntimeError("model down")), {})
+    agent = FoodVisionAgent(FakeAgent(RuntimeError("model down")), FakeMatcher())
     with pytest.raises(AgentError):
         agent.identify(b"\x89PNG", "image/png")
+
+
+def test_create_builds_agent_with_gemini_model_and_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    from langchain_google_genai import ChatGoogleGenerativeAI as RealChatModel
+
+    captured: dict[str, Any] = {}
+
+    class SpyChatModel(RealChatModel):
+        def __init__(self, **kwargs: Any) -> None:
+            captured.update(kwargs)
+            super().__init__(**kwargs)
+
+    monkeypatch.setattr("app.services.agent.ChatGoogleGenerativeAI", SpyChatModel)
+
+    agent = FoodVisionAgent.create(
+        usda_client=USDAClient(api_key="dummy"),
+        model_name="gemini-2.5-flash",
+        api_key="test-key",
+    )
+
+    assert captured == {"model": "gemini-2.5-flash", "api_key": "test-key"}
+    assert agent._agent is not None
