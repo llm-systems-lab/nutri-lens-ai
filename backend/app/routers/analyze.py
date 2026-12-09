@@ -1,8 +1,12 @@
 from typing import Annotated
 
-from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 
-from app.schemas import AnalysisResult, DetectedFood
+from app.dependencies import get_analyzer
+from app.schemas import AnalysisResult
+from app.services.analysis import NutritionAnalyzer
+from app.services.errors import AnalysisError
 
 router = APIRouter(prefix="/api/v1", tags=["analysis"])
 
@@ -23,7 +27,10 @@ def _sniff_content_type(head: bytes) -> str | None:
 
 
 @router.post("/analyze", response_model=AnalysisResult)
-async def analyze(file: Annotated[UploadFile, File()]) -> AnalysisResult:
+async def analyze(
+    file: Annotated[UploadFile, File()],
+    analyzer: Annotated[NutritionAnalyzer, Depends(get_analyzer)],
+) -> AnalysisResult:
     if file.content_type not in ALLOWED_CONTENT_TYPES:
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
@@ -31,43 +38,38 @@ async def analyze(file: Annotated[UploadFile, File()]) -> AnalysisResult:
         )
 
     # Read in bounded chunks so an oversized upload is rejected without buffering it whole.
-    head = await file.read(CHUNK_SIZE)
-    if not head:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Empty file.",
-        )
-
-    size = len(head)
-    if size > MAX_FILE_SIZE:
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail="File too large. Maximum size is 10 MB.",
-        )
-
-    # The declared content type is client-supplied, so verify the actual bytes match.
-    if _sniff_content_type(head) != file.content_type:
-        raise HTTPException(
-            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail="File content does not match a supported image type (JPEG, PNG, WebP).",
-        )
-
+    buffer = bytearray()
     while chunk := await file.read(CHUNK_SIZE):
-        size += len(chunk)
-        if size > MAX_FILE_SIZE:
+        buffer.extend(chunk)
+        if len(buffer) > MAX_FILE_SIZE:
             raise HTTPException(
                 status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                 detail="File too large. Maximum size is 10 MB.",
             )
 
-    # Mock result: the uploaded bytes are intentionally not persisted.
-    foods = [
-        DetectedFood(name="Grilled chicken breast", confidence=0.92, calories=284.0),
-        DetectedFood(name="Steamed broccoli", confidence=0.81, calories=55.0),
-    ]
-    return AnalysisResult(
-        filename=file.filename or "upload",
-        content_type=file.content_type,
-        foods=foods,
-        total_calories=sum(food.calories for food in foods),
-    )
+    image = bytes(buffer)
+    if not image:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Empty file.",
+        )
+
+    # The declared content type is client-supplied, so verify the actual bytes match.
+    if _sniff_content_type(image[:16]) != file.content_type:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="File content does not match a supported image type (JPEG, PNG, WebP).",
+        )
+
+    try:
+        return await run_in_threadpool(
+            analyzer.analyze,
+            image=image,
+            content_type=file.content_type,
+            filename=file.filename or "upload",
+        )
+    except AnalysisError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Analysis failed: {exc}",
+        ) from exc

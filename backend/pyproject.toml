@@ -9,6 +9,8 @@ dependencies = [
     "uvicorn[standard]>=0.32.0",
     "pydantic-settings>=2.6.0",
     "python-multipart>=0.0.34",
+    "langchain>=1.5.3",
+    "langchain-google-genai>=4.6.0",
 ]
 
 [dependency-groups]

@@ -67,7 +67,7 @@ export default function App() {
   return (
     <main>
       <h1>NutriLens AI</h1>
-      <p>Upload a food photo to get a mock nutritional analysis.</p>
+      <p>Upload a food photo to get a nutritional analysis.</p>
 
       <input
         type="file"
@@ -100,15 +100,33 @@ export default function App() {
 
       {status === "done" && result && (
         <section>
-          <h2>Mock analysis for {result.filename}</h2>
-          <ul>
-            {result.foods.map((food) => (
-              <li key={food.name}>
-                {food.name} — {Math.round(food.confidence * 100)}% · {food.calories} kcal
-              </li>
-            ))}
-          </ul>
-          <p>Total: {result.total_calories} kcal</p>
+          <h2>Analysis for {result.filename}</h2>
+          {result.dishes.map((dish) => (
+            <article key={dish.name}>
+              <h3>{dish.name}</h3>
+              <ul>
+                {dish.ingredients.map((ingredient) => (
+                  <li key={ingredient.name}>
+                    {ingredient.name} — {ingredient.estimated_weight_g} g ·{" "}
+                    {Math.round(ingredient.confidence * 100)}% ·{" "}
+                    {ingredient.nutrition
+                      ? `${ingredient.nutrition.calories} kcal`
+                      : "no USDA match"}
+                  </li>
+                ))}
+              </ul>
+              <p>
+                Dish total: {dish.nutrition.calories} kcal · P {dish.nutrition.protein_g} g · C{" "}
+                {dish.nutrition.carbs_g} g · F {dish.nutrition.fat_g} g
+              </p>
+            </article>
+          ))}
+          <p>
+            <strong>
+              Overall: {result.nutrition.calories} kcal · P {result.nutrition.protein_g} g · C{" "}
+              {result.nutrition.carbs_g} g · F {result.nutrition.fat_g} g
+            </strong>
+          </p>
         </section>
       )}
     </main>

@@ -1,6 +1,12 @@
+from typing import Any
+
+import pytest
 from fastapi.testclient import TestClient
 
+from app.dependencies import get_analyzer
 from app.main import app
+from app.schemas import AnalysisResult, NutritionValues
+from app.services.errors import AgentError
 
 client = TestClient(app)
 
@@ -9,13 +15,35 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"fake-png-body"
 WEBP = b"RIFF\x00\x00\x00\x00WEBP" + b"fake-webp-body"
 
 
+class StubAnalyzer:
+    def analyze(self, *, image: bytes, content_type: str, filename: str) -> AnalysisResult:
+        return AnalysisResult(
+            filename=filename,
+            content_type=content_type,
+            dishes=[],
+            nutrition=NutritionValues(calories=0.0, protein_g=0.0, carbs_g=0.0, fat_g=0.0),
+        )
+
+
+class FailingAnalyzer:
+    def analyze(self, **_: Any) -> AnalysisResult:
+        raise AgentError("model unavailable")
+
+
+@pytest.fixture(autouse=True)
+def _stub_analyzer() -> Any:
+    app.dependency_overrides[get_analyzer] = StubAnalyzer
+    yield
+    app.dependency_overrides.pop(get_analyzer, None)
+
+
 def test_health() -> None:
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
 
 
-def test_analyze_jpeg_returns_mock_result() -> None:
+def test_analyze_jpeg_returns_result() -> None:
     response = client.post(
         "/api/v1/analyze",
         files={"file": ("meal.jpg", JPEG, "image/jpeg")},
@@ -24,8 +52,8 @@ def test_analyze_jpeg_returns_mock_result() -> None:
     body = response.json()
     assert body["filename"] == "meal.jpg"
     assert body["content_type"] == "image/jpeg"
-    assert body["foods"]
-    assert body["total_calories"] == sum(food["calories"] for food in body["foods"])
+    assert body["dishes"] == []
+    assert body["nutrition"]["calories"] == 0.0
 
 
 def test_analyze_accepts_png_and_webp() -> None:
@@ -74,6 +102,15 @@ def test_analyze_rejects_empty_file() -> None:
 def test_analyze_requires_file() -> None:
     response = client.post("/api/v1/analyze")
     assert response.status_code == 422
+
+
+def test_analyze_returns_502_when_analysis_fails() -> None:
+    app.dependency_overrides[get_analyzer] = FailingAnalyzer
+    response = client.post(
+        "/api/v1/analyze",
+        files={"file": ("meal.jpg", JPEG, "image/jpeg")},
+    )
+    assert response.status_code == 502
 
 
 def test_cors_allows_configured_origin() -> None:

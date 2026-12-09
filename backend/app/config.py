@@ -17,6 +17,15 @@ class Settings(BaseSettings):
     api_port: int = 8000
     cors_origins: str = "http://localhost:5173"
 
+    # Vision agent (Gemini via LangChain). Model must support image input, tool calling,
+    # and structured output -- gemini-2.5-flash supports all three.
+    gemini_model: str = "gemini-2.5-flash"
+    google_api_key: str = ""
+
+    # USDA FoodData Central.
+    usda_api_key: str = ""
+    usda_base_url: str = "https://api.nal.usda.gov/fdc/v1"
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

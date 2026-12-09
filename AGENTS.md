@@ -9,8 +9,10 @@ Monorepo with two independent apps:
 - `frontend/` — React + TypeScript + Vite. Package manager: **Yarn**.
 - `backend/` — Python + FastAPI. Package manager: **uv**.
 
-Currently an early scaffold: a health endpoint and a mock image-analysis endpoint
-(`POST /api/v1/analyze`). No real analysis logic or persistence yet.
+Currently an early implementation: a health endpoint and a food-photo analysis endpoint
+(`POST /api/v1/analyze`) backed by a LangChain Gemini vision agent and the USDA FoodData
+Central API. No persistence yet. Keep determinism: the model only recognizes food and picks
+USDA matches; all nutrition arithmetic stays in Python (`backend/app/services/analysis.py`).
 
 ## Tooling rules (important)
 
