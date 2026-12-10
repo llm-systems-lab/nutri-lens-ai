@@ -89,6 +89,16 @@ the edited weights (no Gemini or USDA calls), with dish and overall totals updat
 Edits are persisted in `sessionStorage` (a refresh keeps them) and a "Reset changes" action
 restores the original analysis.
 
+Every analysis is also saved to a local **History** (`/history`) backed by IndexedDB — no backend
+database or API. Each entry stores the original analysis, the current (edited) values, the photo,
+and timestamps; editing an ingredient updates both `sessionStorage` and its history entry. The
+History page shows image-based cards grouped into Today, Yesterday, Previous 7 days, and Older,
+with per-entry delete and "Clear history" (both confirmed). Opening an entry loads it into
+`/results` without overwriting any other saved analysis. History is trimmed automatically:
+entries older than **3 days** are removed, and at most **15** analyses are kept (oldest first) —
+enforced on app start and before each new save. Each record owns its photo, so removing a record
+also removes its image.
+
 ## API
 
 | Method | Path              | Description                                              |

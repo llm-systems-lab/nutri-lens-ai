@@ -5,6 +5,7 @@ import { Hero } from "../components/Hero";
 import { UploadPanel } from "../components/upload/UploadPanel";
 import { useAnalyzer } from "../hooks/useAnalyzer";
 import { ROUTES, type Navigate } from "../hooks/useRoute";
+import { addHistoryEntry } from "../lib/history";
 import { fileToPreviewDataUrl } from "../lib/image";
 import { saveAnalysis } from "../lib/session";
 
@@ -22,7 +23,9 @@ export function UploadPage({ navigate }: { navigate: Navigate }) {
     void (async () => {
       const imagePreview = file ? await fileToPreviewDataUrl(file).catch(() => null) : null;
       saveAnalysis({ result, imagePreview });
-      navigate(ROUTES.results);
+      const entry = await addHistoryEntry({ original: result, current: result, image: imagePreview });
+      // Tie the results view to its history entry so edits persist there.
+      navigate(entry ? `${ROUTES.results}?id=${entry.id}` : ROUTES.results);
     })();
   }, [status, result, file, navigate]);
 

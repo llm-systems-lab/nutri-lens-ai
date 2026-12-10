@@ -13,17 +13,17 @@ import {
 
 import { ROUTES, type Navigate } from "../hooks/useRoute";
 import { HelpDrawer } from "./help/HelpDrawer";
-import { LogoMark, MoonIcon, QuestionIcon, SunIcon } from "./icons";
+import { ClockIcon, LogoMark, MoonIcon, QuestionIcon, SunIcon } from "./icons";
 
 export function AppHeader({ navigate }: { navigate: Navigate }) {
   const { colorMode, toggleColorMode } = useColorMode();
   const { isOpen, onOpen, onClose } = useDisclosure();
 
-  const goHome = (event: MouseEvent<HTMLAnchorElement>) => {
+  const spaNav = (path: string) => (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.defaultPrevented) return;
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
     event.preventDefault();
-    navigate(ROUTES.upload);
+    navigate(path);
   };
 
   return (
@@ -39,10 +39,10 @@ export function AppHeader({ navigate }: { navigate: Navigate }) {
         _dark={{ bg: "rgba(16,19,18,0.74)" }}
       >
         <Container maxW="6xl" px={{ base: 4, md: 6 }}>
-          <Flex h="64px" align="center" justify="space-between">
+          <Flex h="64px" align="center" justify="space-between" gap={3}>
             <Link
               href={ROUTES.upload}
-              onClick={goHome}
+              onClick={spaNav(ROUTES.upload)}
               display="inline-flex"
               alignItems="center"
               borderRadius="xl"
@@ -62,8 +62,26 @@ export function AppHeader({ navigate }: { navigate: Navigate }) {
               </HStack>
             </Link>
 
-            <HStack spacing={2}>
-              <Text display={{ base: "none", sm: "block" }} fontSize="xs" color="app.muted" fontWeight={600}>
+            <HStack spacing={{ base: 1, md: 2 }}>
+              <Link
+                href={ROUTES.history}
+                onClick={spaNav(ROUTES.history)}
+                display="inline-flex"
+                alignItems="center"
+                gap={1.5}
+                px={{ base: 2.5, md: 3 }}
+                py={2}
+                borderRadius="xl"
+                fontSize="sm"
+                fontWeight={600}
+                color="app.muted"
+                aria-label="History"
+                _hover={{ textDecoration: "none", color: "brand.softText", bg: "brand.soft" }}
+              >
+                <ClockIcon boxSize={5} />
+                <Text display={{ base: "none", sm: "block" }}>History</Text>
+              </Link>
+              <Text display={{ base: "none", lg: "block" }} fontSize="xs" color="app.muted" fontWeight={600}>
                 Nutrition by USDA FoodData Central
               </Text>
               <IconButton

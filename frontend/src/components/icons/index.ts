@@ -12,3 +12,4 @@ export { QuestionIcon } from "./QuestionIcon";
 export { PencilIcon } from "./PencilIcon";
 export { TrashIcon } from "./TrashIcon";
 export { UndoIcon } from "./UndoIcon";
+export { ClockIcon } from "./ClockIcon";
