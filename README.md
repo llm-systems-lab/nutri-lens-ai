@@ -83,6 +83,12 @@ the analysis (and the original photo preview) from `sessionStorage`, so a refres
 results. Visiting `/results` with no stored analysis redirects back to the upload page; a Back
 button on the results page returns without re-running the analysis.
 
+On `/results` each ingredient can be edited (weight in grams) or removed. Calories and macros are
+recalculated deterministically in the browser from the original `nutrition_per_100g` values and
+the edited weights (no Gemini or USDA calls), with dish and overall totals updating immediately.
+Edits are persisted in `sessionStorage` (a refresh keeps them) and a "Reset changes" action
+restores the original analysis.
+
 ## API
 
 | Method | Path              | Description                                              |

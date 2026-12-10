@@ -2,6 +2,7 @@ import type { AnalysisResult } from "../api";
 
 const RESULT_KEY = "nutrilens:analysis:result";
 const IMAGE_KEY = "nutrilens:analysis:image";
+const EDITED_KEY = "nutrilens:analysis:edited";
 
 /** Analysis payload persisted for the `/results` page across refreshes. */
 export type StoredAnalysis = {
@@ -39,6 +40,9 @@ export function saveAnalysis(data: StoredAnalysis): void {
   } catch {
     /* preview dropped, the analysis result is still preserved */
   }
+
+  // A fresh analysis must not inherit edits from a previous one.
+  clearEditedResult();
 }
 
 /** Read the persisted analysis, ignoring anything that is missing or malformed. */
@@ -59,5 +63,38 @@ export function loadAnalysis(): StoredAnalysis | null {
     return { result, imagePreview };
   } catch {
     return null;
+  }
+}
+
+/**
+ * Persist the user-edited result under its own key, leaving the original analysis untouched so
+ * "Reset" can restore it. Best-effort: never throws.
+ */
+export function saveEditedResult(result: AnalysisResult): void {
+  try {
+    sessionStorage.setItem(EDITED_KEY, JSON.stringify(result));
+  } catch {
+    /* storage unavailable or quota exceeded */
+  }
+}
+
+/** Read the persisted edited result, ignoring anything missing or malformed. */
+export function loadEditedResult(): AnalysisResult | null {
+  try {
+    const raw = sessionStorage.getItem(EDITED_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    return isAnalysisResult(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Drop the edited result, restoring the original analysis as the source of truth. */
+export function clearEditedResult(): void {
+  try {
+    sessionStorage.removeItem(EDITED_KEY);
+  } catch {
+    /* storage unavailable */
   }
 }

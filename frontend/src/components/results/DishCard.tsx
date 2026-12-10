@@ -5,9 +5,22 @@ import { IngredientRow } from "./IngredientRow";
 import { MacroStrip } from "./MacroStrip";
 import { PartialBadge } from "./PartialBadge";
 
-export function DishCard({ dish }: { dish: AnalyzedDish }) {
+type DishCardProps = {
+  dish: AnalyzedDish;
+  dishIndex: number;
+  onWeightChange: (dishIndex: number, ingredientIndex: number, weightG: number) => void;
+  onRemoveIngredient: (dishIndex: number, ingredientIndex: number) => void;
+};
+
+export function DishCard({
+  dish,
+  dishIndex,
+  onWeightChange,
+  onRemoveIngredient,
+}: DishCardProps) {
   const missing = dish.missing_ingredients ?? [];
   const partial = dish.is_partial ?? missing.length > 0;
+  const ingredientCount = dish.ingredients.length;
 
   return (
     <Box
@@ -27,7 +40,7 @@ export function DishCard({ dish }: { dish: AnalyzedDish }) {
             {partial && <PartialBadge label="PARTIAL" />}
           </HStack>
           <Text fontSize="sm" color="app.muted">
-            {dish.ingredients.length} ingredient{dish.ingredients.length === 1 ? "" : "s"}
+            {ingredientCount} ingredient{ingredientCount === 1 ? "" : "s"}
             {missing.length > 0 ? ` · ${missing.length} missing nutrition` : ""}
           </Text>
         </VStack>
@@ -44,12 +57,30 @@ export function DishCard({ dish }: { dish: AnalyzedDish }) {
       <MacroStrip nutrition={dish.nutrition} />
 
       <Box mt={5}>
-        {dish.ingredients.map((ingredient) => (
-          <IngredientRow
-            key={`${ingredient.name}-${ingredient.matched_fdc_id ?? "x"}`}
-            ingredient={ingredient}
-          />
-        ))}
+        {ingredientCount === 0 ? (
+          <Flex
+            align="center"
+            justify="center"
+            py={6}
+            borderTopWidth="1px"
+            borderColor="app.border"
+            color="app.muted"
+            fontSize="sm"
+          >
+            All ingredients removed.
+          </Flex>
+        ) : (
+          dish.ingredients.map((ingredient, ingredientIndex) => (
+            <IngredientRow
+              key={`${ingredient.name}-${ingredient.matched_fdc_id ?? "x"}-${ingredientIndex}`}
+              ingredient={ingredient}
+              onChangeWeight={(weightG) =>
+                onWeightChange(dishIndex, ingredientIndex, weightG)
+              }
+              onRemove={() => onRemoveIngredient(dishIndex, ingredientIndex)}
+            />
+          ))
+        )}
       </Box>
     </Box>
   );

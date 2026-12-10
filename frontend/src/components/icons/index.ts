@@ -9,3 +9,6 @@ export { MoonIcon } from "./MoonIcon";
 export { CloseIcon } from "./CloseIcon";
 export { ArrowIcon } from "./ArrowIcon";
 export { QuestionIcon } from "./QuestionIcon";
+export { PencilIcon } from "./PencilIcon";
+export { TrashIcon } from "./TrashIcon";
+export { UndoIcon } from "./UndoIcon";
