@@ -12,7 +12,7 @@ import {
 } from "@chakra-ui/react";
 
 import { ROUTES, type Navigate } from "../hooks/useRoute";
-import { HelpDrawer } from "./help/HelpDrawer";
+import { HelpDialog } from "./help/HelpDialog";
 import { ClockIcon, LogoMark, MoonIcon, QuestionIcon, SunIcon } from "./icons";
 
 export function AppHeader({ navigate }: { navigate: Navigate }) {
@@ -63,6 +63,9 @@ export function AppHeader({ navigate }: { navigate: Navigate }) {
             </Link>
 
             <HStack spacing={{ base: 1, md: 2 }}>
+              <Text display={{ base: "none", lg: "block" }} fontSize="xs" color="app.muted" fontWeight={600}>
+                Nutrition by USDA FoodData Central
+              </Text>
               <Link
                 href={ROUTES.history}
                 onClick={spaNav(ROUTES.history)}
@@ -81,9 +84,6 @@ export function AppHeader({ navigate }: { navigate: Navigate }) {
                 <ClockIcon boxSize={5} />
                 <Text display={{ base: "none", sm: "block" }}>History</Text>
               </Link>
-              <Text display={{ base: "none", lg: "block" }} fontSize="xs" color="app.muted" fontWeight={600}>
-                Nutrition by USDA FoodData Central
-              </Text>
               <IconButton
                 aria-label="How it works"
                 icon={<QuestionIcon boxSize={5} />}
@@ -102,7 +102,7 @@ export function AppHeader({ navigate }: { navigate: Navigate }) {
           </Flex>
         </Container>
       </Box>
-      <HelpDrawer isOpen={isOpen} onClose={onClose} />
+      <HelpDialog isOpen={isOpen} onClose={onClose} />
     </>
   );
 }
