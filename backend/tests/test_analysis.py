@@ -1,7 +1,10 @@
 from typing import Any
 
+import pytest
+
 from app.schemas import AgentOutput, MatchStatus, NutritionValues
 from app.services.analysis import NutritionAnalyzer
+from app.services.errors import NotFoodImageError
 from app.services.matching import FoodMatcher
 from app.services.selection import DishSelection
 from app.services.usda import FoodMatch
@@ -42,12 +45,16 @@ class StubVisionAgent:
         self._selection = selection
         self._selection_error = selection_error
         self.select_calls = 0
+        self.retrieve_calls = 0
+        self.identify_calls = 0
         self.last_ingredients: list[Any] = []
 
     def identify(self, _image: bytes, _content_type: str) -> AgentOutput:
+        self.identify_calls += 1
         return self._output
 
     def retrieve(self, name: str, state: str | None = None) -> list[FoodMatch]:
+        self.retrieve_calls += 1
         return self._matcher.retrieve(name, state)
 
     def decide_from_candidates(
@@ -324,3 +331,89 @@ def test_unmatched_ingredient_reported_as_missing() -> None:
     assert dish.is_partial is True
     assert dish.missing_ingredients == ["mystery"]
     assert result.is_partial is True
+
+
+def _rejection(reason: str | None = "No food here") -> AgentOutput:
+    return AgentOutput(is_food_image=False, rejection_reason=reason, dishes=[])
+
+
+def _run_rejected(output: AgentOutput) -> StubVisionAgent:
+    """Analyze a rejected image and return the stub agent for call-count assertions."""
+    analyzer, agent = _analyzer(output, {})
+    with pytest.raises(NotFoodImageError):
+        analyzer.analyze(image=b"x", content_type="image/png", filename="meal.png")
+    return agent
+
+
+def test_prepared_meal_is_accepted() -> None:
+    analyzer, agent = _analyzer(
+        _single_dish("rice", "cooked"),
+        {"rice": [_food(60, "Rice, white, cooked")]},
+        selection=_selection([(0, 60)]),
+    )
+    result = analyzer.analyze(image=b"x", content_type="image/png", filename="meal.png")
+
+    assert result.dishes[0].ingredients[0].matched_fdc_id == 60
+    # A valid image does reach USDA retrieval and the candidate selector.
+    assert agent.retrieve_calls == 1
+    assert agent.select_calls == 1
+
+
+def test_raw_chicken_breast_is_accepted() -> None:
+    result = _analyze(
+        _single_dish("chicken breast", "raw"),
+        {"chicken breast": [_food(70, "Chicken, broilers or fryers, breast, raw")]},
+        selection=_selection([(0, 70)]),
+    )
+
+    assert result.dishes[0].ingredients[0].matched_fdc_id == 70
+
+
+def test_food_with_person_in_background_is_accepted() -> None:
+    # A person in the background must not reject an otherwise valid food image.
+    result = _analyze(
+        _single_dish("salad", "raw", dish="Salad plate"),
+        {"salad": [_food(80, "Salad, green")]},
+        selection=_selection([(0, 80)]),
+    )
+
+    assert result.dishes[0].name == "Salad plate"
+    assert result.dishes[0].ingredients[0].matched_fdc_id == 80
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "This looks like a live chicken, not food.",
+        "No identifiable food (dog).",
+        "No identifiable food (cat).",
+        "This appears to be a car.",
+        "This appears to be a landscape.",
+        "The image is empty.",
+    ],
+)
+def test_non_food_images_are_rejected(reason: str) -> None:
+    agent = _run_rejected(_rejection(reason))
+
+    # Rejected images must never reach USDA retrieval or the candidate selector.
+    assert agent.identify_calls == 1
+    assert agent.retrieve_calls == 0
+    assert agent.select_calls == 0
+
+
+def test_rejected_image_raises_with_the_model_reason() -> None:
+    analyzer, _ = _analyzer(_rejection("This looks like a live chicken."), {})
+
+    with pytest.raises(NotFoodImageError) as excinfo:
+        analyzer.analyze(image=b"x", content_type="image/png", filename="meal.png")
+
+    assert "chicken" in str(excinfo.value)
+
+
+def test_rejected_image_without_reason_uses_friendly_default() -> None:
+    analyzer, _ = _analyzer(_rejection(None), {})
+
+    with pytest.raises(NotFoodImageError) as excinfo:
+        analyzer.analyze(image=b"x", content_type="image/png", filename="meal.png")
+
+    assert "food photo" in str(excinfo.value)

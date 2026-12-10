@@ -50,7 +50,11 @@ class RecognizedDish(BaseModel):
 class AgentOutput(BaseModel):
     """Structured output the vision agent must produce."""
 
-    dishes: list[RecognizedDish]
+    # Whether the image actually contains identifiable food. When false, the analysis stops and
+    # `dishes` is empty; `rejection_reason` explains why the image was rejected.
+    is_food_image: bool = True
+    rejection_reason: str | None = None
+    dishes: list[RecognizedDish] = Field(default_factory=list)
 
 
 class AnalyzedIngredient(BaseModel):

@@ -6,7 +6,7 @@ from fastapi.concurrency import run_in_threadpool
 from app.dependencies import get_analyzer
 from app.schemas import AnalysisResult
 from app.services.analysis import NutritionAnalyzer
-from app.services.errors import AnalysisError
+from app.services.errors import AnalysisError, NotFoodImageError
 
 router = APIRouter(prefix="/api/v1", tags=["analysis"])
 
@@ -68,6 +68,11 @@ async def analyze(
             content_type=file.content_type,
             filename=file.filename or "upload",
         )
+    except NotFoodImageError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
     except AnalysisError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,

@@ -1,15 +1,27 @@
 import { Box, IconButton, Image } from "@chakra-ui/react";
 
+import type { AnalysisErrorKind } from "../../api";
 import { CloseIcon } from "../icons";
+import { ErrorOverlay } from "./ErrorOverlay";
 import { ProcessingOverlay } from "./ProcessingOverlay";
 
 type PhotoPreviewProps = {
   url: string;
   onClear: () => void;
   loading?: boolean;
+  error?: string | null;
+  errorKind?: AnalysisErrorKind | null;
+  onRetry?: () => void;
 };
 
-export function PhotoPreview({ url, onClear, loading }: PhotoPreviewProps) {
+export function PhotoPreview({
+  url,
+  onClear,
+  loading,
+  error,
+  errorKind,
+  onRetry,
+}: PhotoPreviewProps) {
   return (
     <Box position="relative" borderRadius="2xl" borderWidth="1px" borderColor="app.border" overflow="hidden">
       <Image
@@ -19,7 +31,14 @@ export function PhotoPreview({ url, onClear, loading }: PhotoPreviewProps) {
         maxH={{ base: "340px", md: "440px" }}
         objectFit="cover"
       />
-      {loading ? (
+      {error ? (
+        <ErrorOverlay
+          message={error}
+          kind={errorKind ?? "failed"}
+          onRetry={onRetry}
+          onUploadAnother={onClear}
+        />
+      ) : loading ? (
         <ProcessingOverlay />
       ) : (
         <IconButton

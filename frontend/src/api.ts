@@ -46,21 +46,44 @@ export type AnalysisResult = {
   missing_ingredients?: string[];
 };
 
+/** Why an analysis request failed: a rejection (`422`) vs. a transient/service failure. */
+export type AnalysisErrorKind = "rejected" | "failed";
+
+export class AnalysisRequestError extends Error {
+  readonly kind: AnalysisErrorKind;
+
+  constructor(message: string, kind: AnalysisErrorKind) {
+    super(message);
+    this.name = "AnalysisRequestError";
+    this.kind = kind;
+  }
+}
+
 export async function analyzeImage(file: File): Promise<AnalysisResult> {
   const formData = new FormData();
   formData.append("file", file);
 
-  const response = await fetch(`${API_URL}/api/v1/analyze`, {
-    method: "POST",
-    body: formData,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}/api/v1/analyze`, {
+      method: "POST",
+      body: formData,
+    });
+  } catch {
+    throw new AnalysisRequestError(
+      "We couldn't reach the analysis service. Check your connection and try again.",
+      "failed",
+    );
+  }
 
   if (!response.ok) {
     const detail = await response
       .json()
       .then((body: { detail?: string }) => body.detail)
       .catch(() => undefined);
-    throw new Error(detail ?? `Request failed (${response.status})`);
+    // 422 means the image was rejected (e.g. no identifiable food); retrying it is pointless.
+    const kind: AnalysisErrorKind = response.status === 422 ? "rejected" : "failed";
+    throw new AnalysisRequestError(detail ?? `Request failed (${response.status})`, kind);
   }
 
   return (await response.json()) as AnalysisResult;

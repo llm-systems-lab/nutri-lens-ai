@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { Box, Button, FormControl, FormErrorMessage, HStack } from "@chakra-ui/react";
 
+import type { AnalysisErrorKind } from "../../api";
 import { useDropzone } from "../../hooks/useDropzone";
 import { useUploadForm } from "../../hooks/useUploadForm";
 import { ACCEPT } from "../../lib/upload";
@@ -15,6 +16,9 @@ type UploadPanelProps = {
   onFileChange: (file: File | null) => void;
   onSubmit: (file: File) => void;
   loading: boolean;
+  error: string | null;
+  errorKind: AnalysisErrorKind | null;
+  onRetry: () => void;
 };
 
 export function UploadPanel({
@@ -23,6 +27,9 @@ export function UploadPanel({
   onFileChange,
   onSubmit,
   loading,
+  error,
+  errorKind,
+  onRetry,
 }: UploadPanelProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const { errors, file, submit, selectFile, clear } = useUploadForm({ onFileChange, onSubmit });
@@ -58,7 +65,14 @@ export function UploadPanel({
         {compact && previewUrl ? (
           <CompactFileRow file={file} previewUrl={previewUrl} onPick={openPicker} onClear={clear} />
         ) : file && previewUrl ? (
-          <PhotoPreview url={previewUrl} onClear={clear} loading={loading} />
+          <PhotoPreview
+            url={previewUrl}
+            onClear={clear}
+            loading={loading}
+            error={error}
+            errorKind={errorKind}
+            onRetry={onRetry}
+          />
         ) : (
           <UploadDropzone dragging={dragging} dropHandlers={dropHandlers} onPick={openPicker} />
         )}

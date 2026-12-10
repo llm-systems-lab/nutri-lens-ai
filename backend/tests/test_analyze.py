@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from app.dependencies import get_analyzer
 from app.main import app
 from app.schemas import AnalysisResult, NutritionValues
-from app.services.errors import AgentError
+from app.services.errors import AgentError, NotFoodImageError
 
 client = TestClient(app)
 
@@ -28,6 +28,11 @@ class StubAnalyzer:
 class FailingAnalyzer:
     def analyze(self, **_: Any) -> AnalysisResult:
         raise AgentError("model unavailable")
+
+
+class RejectingAnalyzer:
+    def analyze(self, **_: Any) -> AnalysisResult:
+        raise NotFoodImageError("This doesn't look like a food photo.")
 
 
 @pytest.fixture(autouse=True)
@@ -111,6 +116,16 @@ def test_analyze_returns_502_when_analysis_fails() -> None:
         files={"file": ("meal.jpg", JPEG, "image/jpeg")},
     )
     assert response.status_code == 502
+
+
+def test_analyze_returns_422_for_non_food_image() -> None:
+    app.dependency_overrides[get_analyzer] = RejectingAnalyzer
+    response = client.post(
+        "/api/v1/analyze",
+        files={"file": ("meal.jpg", JPEG, "image/jpeg")},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "This doesn't look like a food photo."
 
 
 def test_cors_allows_configured_origin() -> None:

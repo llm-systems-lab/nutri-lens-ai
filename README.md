@@ -96,9 +96,15 @@ are JPEG, PNG, and WebP up to 10 MB. Uploaded images are **not** persisted.
 ### How analysis works
 
 1. A LangChain agent (`langchain.agents.create_agent`) backed by `ChatGoogleGenerativeAI`
-   receives the image as multimodal input and returns structured output: dishes, ingredients,
-   preparation state, estimated weights, and separate identification/portion confidences.
-2. The **backend** retrieves USDA candidates for each ingredient deterministically
+   receives the image as multimodal input and returns structured output: whether the image is a
+   food image, a rejection reason when it is not, and the dishes, ingredients, preparation state,
+   estimated weights, and separate identification/portion confidences.
+2. The backend validates `is_food_image` immediately after the vision agent. When the image
+   contains no identifiable food (an animal, person, vehicle, building, landscape, empty or
+   unrelated image, or any non-food object), analysis stops before any USDA work and returns a
+   clear rejection reason. Raw meat is accepted; a living animal is not. Visible people or other
+   objects in the background do not reject an otherwise valid food image.
+3. The **backend** retrieves USDA candidates for each ingredient deterministically
    (`app/services/matching.py`):
    - rule-based alternative queries are generated (name, state-qualified forms such as
      `cooked pasta` / `pasta cooked`, synonyms, reversed word order, fallbacks), and the
@@ -107,12 +113,12 @@ are JPEG, PNG, and WebP up to 10 MB. Uploaded images are **not** persisted.
      `mayo` → `mayonnaise`) while the original name is preserved in the response;
    - candidates are scored by name relevance, food type, preparation state, form, specificity
      and an unrelated-food penalty (hierarchy-aware, so `fish` is not penalized for `salmon`).
-3. A **single LLM structured call per dish** (`app/services/selection.py`, `ChatGoogleGenerativeAI`)
+4. A **single LLM structured call per dish** (`app/services/selection.py`, `ChatGoogleGenerativeAI`)
    receives the dish name plus every ingredient (original name, food state, estimated weight)
    and its candidates (FDC ID, description, data type, nutrition per 100 g). It selects **only
    from the supplied candidates**, or returns `null` when none is suitable. Every selected FDC
    ID is validated against the real candidate pool in Python; invalid IDs are ignored.
-4. The backend then multiplies the USDA per-100 g values by each ingredient's estimated weight
+5. The backend then multiplies the USDA per-100 g values by each ingredient's estimated weight
    and sums dish and overall totals. **All calorie and macro arithmetic is done in Python,
    deterministically** — the model never produces nutrition numbers.
 
@@ -188,7 +194,8 @@ The response looks like:
 ```
 
 Errors: `415` unsupported type or content mismatch, `413` too large, `400` empty file,
-`422` missing file, `502` agent/model failure or invalid output, `503` missing configuration.
+`422` missing file or no identifiable food, `502` agent/model failure or invalid output,
+`503` missing configuration.
 
 ## Development commands
 

@@ -1,6 +1,11 @@
 import { useCallback, useState } from "react";
 
-import { analyzeImage, type AnalysisResult } from "../api";
+import {
+  AnalysisRequestError,
+  analyzeImage,
+  type AnalysisErrorKind,
+  type AnalysisResult,
+} from "../api";
 import { useObjectUrl } from "./useObjectUrl";
 
 export type AnalyzeStatus = "idle" | "loading" | "error" | "done";
@@ -10,6 +15,7 @@ export function useAnalyzer() {
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState<AnalyzeStatus>("idle");
   const [error, setError] = useState<string | null>(null);
+  const [errorKind, setErrorKind] = useState<AnalysisErrorKind | null>(null);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const previewUrl = useObjectUrl(file);
 
@@ -18,6 +24,7 @@ export function useAnalyzer() {
     if (next) {
       setResult(null);
       setError(null);
+      setErrorKind(null);
       setStatus("idle");
     }
   }, []);
@@ -25,13 +32,20 @@ export function useAnalyzer() {
   const analyze = useCallback(async (target: File) => {
     setStatus("loading");
     setError(null);
+    setErrorKind(null);
     setResult(null);
     try {
       const data = await analyzeImage(target);
       setResult(data);
       setStatus("done");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong.");
+      if (err instanceof AnalysisRequestError) {
+        setError(err.message);
+        setErrorKind(err.kind);
+      } else {
+        setError(err instanceof Error ? err.message : "Something went wrong.");
+        setErrorKind("failed");
+      }
       setStatus("error");
     }
   }, []);
@@ -45,6 +59,7 @@ export function useAnalyzer() {
     previewUrl,
     status,
     error,
+    errorKind,
     result,
     hasResult: status === "done" && result !== null,
     selectFile,

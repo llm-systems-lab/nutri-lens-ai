@@ -131,6 +131,27 @@ def test_identify_accepts_dict_structured_output() -> None:
     assert result.dishes[0].ingredients[0].name == "lettuce"
 
 
+def test_identify_returns_non_food_rejection() -> None:
+    output = AgentOutput(is_food_image=False, rejection_reason="No food here", dishes=[])
+    agent = FoodVisionAgent(FakeAgent({"structured_response": output}), FakeMatcher())
+
+    result = agent.identify(b"\x89PNG", "image/png")
+
+    assert result.is_food_image is False
+    assert result.rejection_reason == "No food here"
+
+
+def test_identify_accepts_dict_rejection_output() -> None:
+    output = {"is_food_image": False, "rejection_reason": "Not food", "dishes": []}
+    agent = FoodVisionAgent(FakeAgent({"structured_response": output}), FakeMatcher())
+
+    result = agent.identify(b"\x89PNG", "image/png")
+
+    assert isinstance(result, AgentOutput)
+    assert result.is_food_image is False
+    assert result.rejection_reason == "Not food"
+
+
 def test_identify_raises_when_no_structured_output() -> None:
     agent = FoodVisionAgent(FakeAgent({"messages": []}), FakeMatcher())
     with pytest.raises(AgentError):

@@ -9,9 +9,16 @@ from app.schemas import (
     RecognizedIngredient,
 )
 from app.services.agent import FoodVisionAgent
+from app.services.errors import NotFoodImageError
 from app.services.matching import MatchDecision
 from app.services.selection import CandidateOption, IngredientCandidates
 from app.services.usda import FoodMatch
+
+# Used when the model rejects an image but does not supply a reason.
+DEFAULT_REJECTION_REASON = (
+    "This doesn't look like a food photo. Please upload a photo of a meal, ingredients, or "
+    "packaged food."
+)
 
 
 def _scale(nutrition: NutritionValues, grams: float) -> NutritionValues:
@@ -83,6 +90,12 @@ class NutritionAnalyzer:
 
     def analyze(self, *, image: bytes, content_type: str, filename: str) -> AnalysisResult:
         output: AgentOutput = self._agent.identify(image, content_type)
+
+        # Stop immediately for non-food images: no USDA retrieval and no candidate selection.
+        if not output.is_food_image:
+            reason = (output.rejection_reason or "").strip() or DEFAULT_REJECTION_REASON
+            raise NotFoodImageError(reason)
+
         dishes = [self._build_dish(dish) for dish in output.dishes]
 
         total = _zero()

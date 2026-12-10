@@ -16,8 +16,26 @@ from app.services.selection import CandidateSelector, DishSelection, IngredientC
 from app.services.usda import AMBIGUOUS_MARGIN, MIN_MATCH_SCORE, FoodMatch, USDAClient
 
 SYSTEM_PROMPT = (
-    "You are a nutrition vision assistant. Given a photo of a meal, identify each distinct "
-    "dish and its visible ingredients.\n\n"
+    "You are a nutrition vision assistant. First decide whether the photo contains "
+    "identifiable food, then identify each distinct dish and its visible ingredients.\n\n"
+    "Accept images containing identifiable food, including:\n"
+    "- Prepared meals and dishes.\n"
+    "- Raw meat, fish, and seafood.\n"
+    "- Fruits, vegetables, and other edible ingredients.\n"
+    "- Packaged food when the actual food product is identifiable.\n\n"
+    "Reject images that contain no identifiable food, including:\n"
+    "- Animals (including live chickens).\n"
+    "- People, vehicles, buildings, or landscapes.\n"
+    "- Empty or unrelated images.\n"
+    "- Objects that are not food.\n\n"
+    "Important:\n"
+    "- Raw meat is valid food; a living animal is not.\n"
+    "- Do not reject a valid food image just because people or other objects are visible in the "
+    "background.\n"
+    "- If food cannot be reliably identified, reject rather than inventing ingredients.\n\n"
+    "Set is_food_image to true only when identifiable food is present. When it is false, return "
+    "an empty dishes list and a short, user-friendly rejection_reason. When it is true, leave "
+    "rejection_reason null.\n\n"
     "For every ingredient:\n"
     "- Give a short, searchable name.\n"
     "- Classify its preparation state as exactly one of: raw, cooked, dried, canned, unknown.\n"
@@ -87,7 +105,13 @@ class FoodVisionAgent:
     def identify(self, image: bytes, content_type: str) -> AgentOutput:
         message = HumanMessage(
             content=[
-                {"type": "text", "text": "Identify the dishes and ingredients in this meal."},
+                {
+                    "type": "text",
+                    "text": (
+                        "Analyze this image. If it contains food, identify the dishes and "
+                        "ingredients; otherwise reject it."
+                    ),
+                },
                 {
                     "type": "image",
                     "base64": base64.b64encode(image).decode("ascii"),
