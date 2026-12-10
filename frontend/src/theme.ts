@@ -97,6 +97,15 @@ const theme = extendTheme({
         border: "2px solid transparent",
         backgroundClip: "content-box",
       },
+      "@keyframes nutrilens-spin": {
+        from: { transform: "rotate(0deg)" },
+        to: { transform: "rotate(360deg)" },
+      },
+      "@keyframes nutrilens-pulse": {
+        "0%": { transform: "scale(0.9)", opacity: 0.55 },
+        "50%": { transform: "scale(1.08)", opacity: 1 },
+        "100%": { transform: "scale(0.9)", opacity: 0.55 },
+      },
     },
   },
   components: {

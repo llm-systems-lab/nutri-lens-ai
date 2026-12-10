@@ -58,7 +58,7 @@ export function UploadPanel({
         {compact && previewUrl ? (
           <CompactFileRow file={file} previewUrl={previewUrl} onPick={openPicker} onClear={clear} />
         ) : file && previewUrl ? (
-          <PhotoPreview url={previewUrl} onClear={clear} />
+          <PhotoPreview url={previewUrl} onClear={clear} loading={loading} />
         ) : (
           <UploadDropzone dragging={dragging} dropHandlers={dropHandlers} onPick={openPicker} />
         )}

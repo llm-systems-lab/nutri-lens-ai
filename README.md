@@ -78,7 +78,10 @@ yarn dev
 ```
 
 App runs at http://localhost:5173: upload a JPEG, PNG, or WebP image (max 10 MB), preview it,
-and send it to the backend for analysis.
+and send it to the backend for analysis. On success the app navigates to `/results`, which reads
+the analysis (and the original photo preview) from `sessionStorage`, so a refresh keeps the
+results. Visiting `/results` with no stored analysis redirects back to the upload page; a Back
+button on the results page returns without re-running the analysis.
 
 ## API
 
