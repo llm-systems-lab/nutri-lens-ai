@@ -48,6 +48,8 @@ class StubVisionAgent:
         self.retrieve_calls = 0
         self.identify_calls = 0
         self.last_ingredients: list[Any] = []
+        self.last_image: bytes | None = None
+        self.last_content_type: str | None = None
 
     def identify(self, _image: bytes, _content_type: str) -> AgentOutput:
         self.identify_calls += 1
@@ -62,9 +64,18 @@ class StubVisionAgent:
     ) -> Any:
         return self._matcher.decide_from_candidates(name, state, candidates)
 
-    def select_candidates(self, dish_name: str, ingredients: list[Any]) -> DishSelection | None:
+    def select_candidates(
+        self,
+        dish_name: str,
+        ingredients: list[Any],
+        *,
+        image: bytes | None = None,
+        content_type: str | None = None,
+    ) -> DishSelection | None:
         self.select_calls += 1
         self.last_ingredients = ingredients
+        self.last_image = image
+        self.last_content_type = content_type
         if self._selection_error is not None:
             raise self._selection_error
         return self._selection
@@ -225,6 +236,155 @@ def test_llm_null_selection_keeps_ambiguity() -> None:
     assert ingredient.matched_fdc_id is None
 
 
+def test_llm_cannot_override_with_worse_candidate() -> None:
+    # "roasted potato" must not be matched to "Potato flour" when a plain cooked potato is a
+    # better deterministic candidate: the LLM pick is overridden by the deterministic decision.
+    responses = {
+        "roasted potato": [
+            _food(168446, "Potato flour"),
+            _food(11362, "Potato, flesh and skin, cooked, baked"),
+        ]
+    }
+    result = _analyze(
+        _single_dish("roasted potato", "cooked"),
+        responses,
+        selection=_selection([(0, 168446)]),
+    )
+
+    ingredient = result.dishes[0].ingredients[0]
+    assert ingredient.match_status is MatchStatus.MATCHED
+    assert ingredient.matched_fdc_id == 11362
+    assert ingredient.matched_description == "Potato, flesh and skin, cooked, baked"
+
+
+def test_llm_selection_of_deterministic_best_is_preserved() -> None:
+    result = _analyze(
+        _single_dish("pasta", "cooked"),
+        {"pasta": [_food(10, "Pasta, dry, enriched"), _food(11, "Pasta, cooked, enriched")]},
+        selection=_selection([(0, 11)]),
+    )
+
+    ingredient = result.dishes[0].ingredients[0]
+    assert ingredient.match_status is MatchStatus.MATCHED
+    assert ingredient.matched_fdc_id == 11
+
+
+def test_ambiguous_decision_is_preserved_without_llm_selection() -> None:
+    result = _analyze(
+        _single_dish("parmesan", "unknown"),
+        {
+            "parmesan": [
+                _food(40, "Cheese, parmesan, grated"),
+                _food(41, "Cheese, parmesan, hard"),
+            ]
+        },
+        selection=_selection([(0, None)]),
+    )
+
+    ingredient = result.dishes[0].ingredients[0]
+    assert ingredient.match_status is MatchStatus.AMBIGUOUS
+    assert ingredient.matched_fdc_id is None
+    assert ingredient.nutrition is None
+
+
+def test_unmatched_is_not_forced_when_best_is_below_threshold() -> None:
+    # A single candidate below MIN_MATCH_SCORE must stay unmatched even if the LLM selects it.
+    result = _analyze(
+        _single_dish("potato", "unknown"),
+        {"potato": [_food(500, "Flour, wheat, white")]},
+        selection=_selection([(0, 500)]),
+    )
+
+    ingredient = result.dishes[0].ingredients[0]
+    assert ingredient.match_status is MatchStatus.UNMATCHED
+    assert ingredient.matched_fdc_id is None
+    assert ingredient.nutrition is None
+
+
+def test_roasted_potato_llm_selection_of_regular_potato_is_preserved() -> None:
+    # The LLM's semantic choice (a regular potato) is kept over "Potato flour".
+    responses = {
+        "roasted potato": [
+            _food(168446, "Potato flour"),
+            _food(11362, "Potato, flesh and skin, cooked, baked"),
+        ]
+    }
+    result = _analyze(
+        _single_dish("roasted potato", "cooked"),
+        responses,
+        selection=_selection([(0, 11362)]),
+    )
+
+    ingredient = result.dishes[0].ingredients[0]
+    assert ingredient.match_status is MatchStatus.MATCHED
+    assert ingredient.matched_fdc_id == 11362
+    assert ingredient.matched_description == "Potato, flesh and skin, cooked, baked"
+
+
+def test_cooked_sausage_matches_relevant_pork_sausage() -> None:
+    # A weak deterministic score must not reject a relevant LLM selection: "Pork sausage" is
+    # accepted even though it scores below MIN_MATCH_SCORE on its own.
+    responses = {
+        "cooked sausage": [_food(174578, "Pork sausage, link/patty, cooked, pan-fried")]
+    }
+    result = _analyze(
+        _single_dish("cooked sausage", "cooked"),
+        responses,
+        selection=_selection([(0, 174578)]),
+    )
+
+    ingredient = result.dishes[0].ingredients[0]
+    assert ingredient.match_status is MatchStatus.MATCHED
+    assert ingredient.matched_fdc_id == 174578
+
+
+def test_clearly_unrelated_llm_selection_is_rejected() -> None:
+    # "wheat flour" shares no food token with "potato": the pick is rejected and the
+    # deterministic fallback (the regular potato) is used instead.
+    responses = {
+        "cooked potato": [
+            _food(11362, "Potato, flesh and skin, cooked, baked"),
+            _food(200, "Flour, wheat, white"),
+        ]
+    }
+    result = _analyze(
+        _single_dish("cooked potato", "cooked"),
+        responses,
+        selection=_selection([(0, 200)]),
+    )
+
+    ingredient = result.dishes[0].ingredients[0]
+    assert ingredient.match_status is MatchStatus.MATCHED
+    assert ingredient.matched_fdc_id == 11362
+
+
+def test_invalid_llm_id_is_not_forced() -> None:
+    # An FDC ID outside the retrieved pool is never accepted.
+    result = _analyze(
+        _single_dish("pasta", "cooked"),
+        {"pasta": [_food(10, "Pasta, dry, enriched"), _food(11, "Pasta, cooked, enriched")]},
+        selection=_selection([(0, 123456)]),
+    )
+
+    ingredient = result.dishes[0].ingredients[0]
+    assert ingredient.match_status is MatchStatus.UNMATCHED
+    assert ingredient.matched_fdc_id is None
+    assert ingredient.nutrition is None
+
+
+def test_unmatched_when_no_candidates() -> None:
+    result = _analyze(
+        _single_dish("mystery", "unknown"),
+        {},
+        selection=_selection([(0, 1)]),
+    )
+
+    ingredient = result.dishes[0].ingredients[0]
+    assert ingredient.match_status is MatchStatus.UNMATCHED
+    assert ingredient.matched_fdc_id is None
+    assert ingredient.nutrition is None
+
+
 def test_llm_failure_falls_back_to_deterministic_matching() -> None:
     result = _analyze(
         _single_dish("pasta", "cooked"),
@@ -277,6 +437,9 @@ def test_selection_is_one_call_per_dish_with_all_ingredients() -> None:
     assert [item.index for item in agent.last_ingredients] == [0, 1]
     assert [item.name for item in agent.last_ingredients] == ["pasta", "beef"]
     assert [item.estimated_weight_g for item in agent.last_ingredients] == [100, 80]
+    # The already-captured photo is forwarded to the single selection call.
+    assert agent.last_image == b"x"
+    assert agent.last_content_type == "image/png"
 
 
 def test_matched_but_incomplete_nutrition_is_partial() -> None:

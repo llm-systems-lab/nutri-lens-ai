@@ -144,12 +144,19 @@ class FoodVisionAgent:
         return self._matcher.decide_from_candidates(name, state, candidates)
 
     def select_candidates(
-        self, dish_name: str, ingredients: list[IngredientCandidates]
+        self,
+        dish_name: str,
+        ingredients: list[IngredientCandidates],
+        *,
+        image: bytes | None = None,
+        content_type: str | None = None,
     ) -> DishSelection | None:
         """LLM selection of one candidate per ingredient; None when no selector is configured."""
         if self._selector is None:
             return None
-        return self._selector.select(dish_name, ingredients)
+        return self._selector.select(
+            dish_name, ingredients, image=image, content_type=content_type
+        )
 
     @staticmethod
     def _extract_structured(state: Any) -> AgentOutput | None:

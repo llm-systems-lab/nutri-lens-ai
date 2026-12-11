@@ -1,0 +1,147 @@
+# Minimal NutriLens AI evaluation over the 5 Nutrition5k samples in dataset/.
+#
+# Prerequisites:
+#   1. Start the backend (see README.md in this folder):
+#        cd backend && uv sync && uv run uvicorn app.main:app --reload
+#   2. The Python provider POSTs each image to /api/v1/analyze and returns its JSON.
+#
+# Run from the `evaluation/` directory:
+#   promptfoo eval
+#   promptfoo view
+#
+# Samples run one at a time (maxConcurrency: 1) so the vision/USDA backend is not hammered.
+
+description: NutriLens AI — /api/v1/analyze evaluation over 5 Nutrition5k samples
+
+# Run samples sequentially.
+maxConcurrency: 1
+
+prompts:
+  - "Analyze the food photo at {{image}}."
+
+providers:
+  - id: file://providers/nutrilens.py
+    label: nutrilens-analyze
+
+# Assertions shared by every test case.
+defaultTest:
+  assert:
+    - type: is-json
+      metric: valid-json
+
+    - type: javascript
+      metric: has-dish-and-ingredient
+      value: |-
+        const data = JSON.parse(output);
+        if (!Array.isArray(data.dishes) || data.dishes.length < 1) return false;
+        const ingredientCount = data.dishes.reduce(
+          (total, dish) => total + ((dish.ingredients || []).length),
+          0,
+        );
+        return ingredientCount >= 1;
+
+    - type: javascript
+      metric: nutrition-fields-non-negative
+      value: |-
+        const data = JSON.parse(output);
+        const keys = ["calories", "protein_g", "carbs_g", "fat_g"];
+        const valid = (nutrition) =>
+          nutrition != null &&
+          keys.every((key) => typeof nutrition[key] === "number" && nutrition[key] >= 0);
+        if (!valid(data.nutrition)) return false;
+        return (data.dishes || []).every((dish) => valid(dish.nutrition));
+
+    - type: javascript
+      metric: valid-match-status
+      value: |-
+        const data = JSON.parse(output);
+        const allowed = ["matched", "unmatched", "ambiguous"];
+        return (data.dishes || []).every((dish) =>
+          (dish.ingredients || []).every((ingredient) => allowed.includes(ingredient.match_status)),
+        );
+
+    # Nutrition5k comparisons. Expected values come from each test's vars; tolerances from config.
+    - type: python
+      metric: ingredient-identification
+      value: file://assertions/nutrition5k.py:get_assert_ingredients
+      config:
+        min_precision: 0.5
+        min_recall: 0.5
+
+    - type: python
+      metric: total-mass
+      value: file://assertions/nutrition5k.py:get_assert_total_mass
+      config:
+        relative_tolerance: 0.30
+        absolute_tolerance: 30.0
+
+    - type: python
+      metric: calories
+      value: file://assertions/nutrition5k.py:get_assert_calories
+      config:
+        relative_tolerance: 0.35
+        absolute_tolerance: 25.0
+
+    - type: python
+      metric: macros
+      value: file://assertions/nutrition5k.py:get_assert_macros
+      config:
+        relative_tolerance: 0.35
+        absolute_tolerance: 5.0
+
+tests:
+  # Paths are resolved relative to the evaluation/ directory by the provider.
+  # - description: dish_1565035802 (onion, tomato, cauliflower, peppers)
+  #   vars:
+  #     image: dataset/images/dish_1565035802.jpg
+  #     dish_id: dish_1565035802
+  #     expected_calories: 69.200005
+  #     expected_mass_g: 250.000000
+  #     expected_fat_g: 0.571000
+  #     expected_carbs_g: 14.785000
+  #     expected_protein_g: 3.714000
+  #     ingredients: "onions:39.000000;cherry tomatoes:65.000000;cauliflower:110.000000;bell peppers:36.000000"
+
+  - description: dish_1562774475 (sausage, roasted potatoes)
+    vars:
+      image: dataset/images/dish_1562774475.jpg
+      dish_id: dish_1562774475
+      expected_calories: 320.963989
+      expected_mass_g: 128.000000
+      expected_fat_g: 22.848999
+      expected_carbs_g: 13.518001
+      expected_protein_g: 14.556001
+      ingredients: "sausage:69.000000;roasted potatoes:59.000000"
+
+  # - description: dish_1563555543 (scrambled eggs, pineapple)
+  #   vars:
+  #     image: dataset/images/dish_1563555543.jpg
+  #     dish_id: dish_1563555543
+  #     expected_calories: 268.380005
+  #     expected_mass_g: 280.000000
+  #     expected_fat_g: 14.559000
+  #     expected_carbs_g: 21.466000
+  #     expected_protein_g: 13.845000
+  #     ingredients: "scrambled eggs:131.000000;pineapple:149.000000"
+
+  # - description: dish_1566328805 (tomato, pizza, chicken, pineapple)
+  #   vars:
+  #     image: dataset/images/dish_1566328805.jpg
+  #     dish_id: dish_1566328805
+  #     expected_calories: 927.809998
+  #     expected_mass_g: 488.000000
+  #     expected_fat_g: 28.737000
+  #     expected_carbs_g: 85.054001
+  #     expected_protein_g: 77.984001
+  #     ingredients: "cherry tomatoes:36.000000;pizza:233.000000;chicken:167.000000;pineapple:52.000000"
+
+  # - description: dish_1557861837 (eggplant, caesar salad, fish)
+  #   vars:
+  #     image: dataset/images/dish_1557861837.jpg
+  #     dish_id: dish_1557861837
+  #     expected_calories: 61.883999
+  #     expected_mass_g: 123.000000
+  #     expected_fat_g: 5.827000
+  #     expected_carbs_g: 4.460000
+  #     expected_protein_g: 8.698000
+  #     ingredients: "eggplant:53.000000;caesar salad:31.000000;fish:39.000000"

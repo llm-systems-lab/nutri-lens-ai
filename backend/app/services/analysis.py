@@ -12,7 +12,7 @@ from app.services.agent import FoodVisionAgent
 from app.services.errors import NotFoodImageError
 from app.services.matching import MatchDecision
 from app.services.selection import CandidateOption, IngredientCandidates
-from app.services.usda import FoodMatch
+from app.services.usda import AMBIGUOUS_MARGIN, FoodMatch, _content_tokens, score_candidate
 
 # Used when the model rejects an image but does not supply a reason.
 DEFAULT_REJECTION_REASON = (
@@ -65,6 +65,28 @@ def _validated_candidate(
     return None
 
 
+def _shares_food_token(name: str, description: str) -> bool:
+    """Whether a candidate description shares a food token with the ingredient name.
+
+    Uses the same tokenization as scoring and tolerates simple prefix/suffix variation (e.g.
+    ``potato`` vs ``potatoes``), so it flags clearly different foods (e.g. ``wheat`` for a
+    ``potato`` query) without rejecting a correct candidate that differs only in plural form.
+    """
+    query_tokens = _content_tokens(name)
+    candidate_tokens = _content_tokens(description)
+    if not query_tokens or not candidate_tokens:
+        return False
+    for query_token in query_tokens:
+        for candidate_token in candidate_tokens:
+            if (
+                query_token == candidate_token
+                or query_token in candidate_token
+                or candidate_token in query_token
+            ):
+                return True
+    return False
+
+
 def _candidate_option(match: FoodMatch) -> CandidateOption:
     return CandidateOption(
         fdc_id=match.fdc_id,
@@ -96,7 +118,10 @@ class NutritionAnalyzer:
             reason = (output.rejection_reason or "").strip() or DEFAULT_REJECTION_REASON
             raise NotFoodImageError(reason)
 
-        dishes = [self._build_dish(dish) for dish in output.dishes]
+        dishes = [
+            self._build_dish(dish, image=image, content_type=content_type)
+            for dish in output.dishes
+        ]
 
         total = _zero()
         is_partial = False
@@ -117,11 +142,15 @@ class NutritionAnalyzer:
             missing_ingredients=missing,
         )
 
-    def _build_dish(self, dish: RecognizedDish) -> AnalyzedDish:
+    def _build_dish(
+        self, dish: RecognizedDish, *, image: bytes, content_type: str
+    ) -> AnalyzedDish:
         pools: list[tuple[RecognizedIngredient, list[FoodMatch]]] = [
             (item, self._agent.retrieve(item.name, item.food_state)) for item in dish.ingredients
         ]
-        selections = self._select_for_dish(dish.name, pools)
+        selections = self._select_for_dish(
+            dish.name, pools, image=image, content_type=content_type
+        )
 
         ingredients = [
             self._build_ingredient(item, self._resolve(index, item, candidates, selections))
@@ -147,6 +176,9 @@ class NutritionAnalyzer:
         self,
         dish_name: str,
         pools: list[tuple[RecognizedIngredient, list[FoodMatch]]],
+        *,
+        image: bytes,
+        content_type: str,
     ) -> dict[int, int | None] | None:
         """One LLM structured call per dish. Returns index->selected_fdc_id, or None on error."""
         options = [
@@ -160,7 +192,9 @@ class NutritionAnalyzer:
             for index, (item, candidates) in enumerate(pools)
         ]
         try:
-            selection = self._agent.select_candidates(dish_name, options)
+            selection = self._agent.select_candidates(
+                dish_name, options, image=image, content_type=content_type
+            )
         except Exception:  # noqa: BLE001 - any LLM failure falls back to deterministic matching
             return None
         if selection is None:
@@ -174,28 +208,70 @@ class NutritionAnalyzer:
         candidates: list[FoodMatch],
         selections: dict[int, int | None] | None,
     ) -> MatchDecision:
-        if selections is not None:
-            # The LLM responded for this dish.
-            match = _validated_candidate(selections.get(index), candidates)
-            if match is not None:
-                return MatchDecision(
-                    status=MatchStatus.MATCHED, match=match, candidates=candidates
-                )
-            # No usable selection: classify without forcing a match.
-            decision = self._agent.decide_from_candidates(
+        if selections is None:
+            # Selection stage unavailable or failed: safe deterministic fallback.
+            return self._agent.decide_from_candidates(
                 ingredient.name, ingredient.food_state, candidates
             )
-            status = (
-                MatchStatus.AMBIGUOUS
-                if decision.status is MatchStatus.AMBIGUOUS
-                else MatchStatus.UNMATCHED
-            )
-            return MatchDecision(status=status, candidates=candidates)
 
-        # Selection stage unavailable or failed: safe deterministic fallback.
-        return self._agent.decide_from_candidates(
+        # The LLM responded for this dish.
+        selected = _validated_candidate(selections.get(index), candidates)
+        if selected is not None and self._llm_selection_is_supported(
+            ingredient, candidates, selected
+        ):
+            return MatchDecision(
+                status=MatchStatus.MATCHED, match=selected, candidates=candidates
+            )
+
+        if selected is not None:
+            # The LLM pick is neither the deterministic best nor within the ambiguity margin, so
+            # defer to the deterministic decision instead of forcing the LLM's choice.
+            return self._agent.decide_from_candidates(
+                ingredient.name, ingredient.food_state, candidates
+            )
+
+        # No usable selection id: classify without forcing a match (unchanged behavior).
+        decision = self._agent.decide_from_candidates(
             ingredient.name, ingredient.food_state, candidates
         )
+        status = (
+            MatchStatus.AMBIGUOUS
+            if decision.status is MatchStatus.AMBIGUOUS
+            else MatchStatus.UNMATCHED
+        )
+        return MatchDecision(status=status, candidates=candidates)
+
+    def _llm_selection_is_supported(
+        self,
+        ingredient: RecognizedIngredient,
+        candidates: list[FoodMatch],
+        selected: FoodMatch,
+    ) -> bool:
+        """Guard the LLM's semantic choice against clearly unrelated picks.
+
+        The CandidateSelector is trusted to make the final choice; this only rejects a pick that
+        (a) shares no food token with the ingredient (a clearly different food, e.g. ``wheat
+        flour`` for a ``potato`` query) or (b) is materially worse than the best retrieved
+        candidate (e.g. ``Potato flour`` when a plain potato is available). Weak absolute
+        deterministic scores never reject on their own, so a lone relevant candidate can still
+        be matched.
+        """
+        if not _shares_food_token(ingredient.name, selected.description):
+            return False
+
+        decision = self._agent.decide_from_candidates(
+            ingredient.name, ingredient.food_state, candidates
+        )
+        if not decision.candidates:
+            return False
+
+        best = decision.candidates[0]
+        if best.fdc_id == selected.fdc_id:
+            return True
+
+        best_score = score_candidate(ingredient.name, ingredient.food_state, best)
+        selected_score = score_candidate(ingredient.name, ingredient.food_state, selected)
+        return (best_score - selected_score) < AMBIGUOUS_MARGIN
 
     def _build_ingredient(
         self, ingredient: RecognizedIngredient, decision: MatchDecision

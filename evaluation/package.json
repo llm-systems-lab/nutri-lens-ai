@@ -1,4 +1,7 @@
 {
+  "scripts": {
+    "eval": "promptfoo eval --share"
+  },
   "devDependencies": {
     "promptfoo": "^0.127.0"
   }

@@ -1,3 +1,4 @@
+import base64
 import json
 from typing import Any
 
@@ -14,7 +15,8 @@ SELECTION_SYSTEM_PROMPT = (
     "You are a nutrition data assistant selecting USDA FoodData Central candidates for the "
     "ingredients of a single dish.\n\n"
     "For each ingredient you receive its name, preparation state, estimated weight, and a list "
-    "of candidate foods (each with an FDC ID, description, data type, and nutrition per 100 g).\n\n"
+    "of candidate foods (each with an FDC ID, description, data type, and nutrition per 100 g).\n"
+    "The dish photo may be attached as additional context.\n\n"
     "Choose the single best candidate per ingredient by food identity, preparation state, and "
     "the dish context. Rules:\n"
     "- Select ONLY from the supplied candidate FDC IDs. Never invent an FDC ID.\n"
@@ -70,12 +72,29 @@ class CandidateSelector:
         )
         return cls(runnable)
 
-    def select(self, dish_name: str, ingredients: list[IngredientCandidates]) -> DishSelection:
+    def select(
+        self,
+        dish_name: str,
+        ingredients: list[IngredientCandidates],
+        *,
+        image: bytes | None = None,
+        content_type: str | None = None,
+    ) -> DishSelection:
         payload = {
             "dish": dish_name,
             "ingredients": [item.model_dump(mode="json") for item in ingredients],
         }
-        message = HumanMessage(content=[{"type": "text", "text": json.dumps(payload)}])
+        content: list[dict[str, Any]] = [{"type": "text", "text": json.dumps(payload)}]
+        if image is not None and content_type:
+            # Reuse the already-captured photo in this same selection call (no extra model call).
+            content.append(
+                {
+                    "type": "image",
+                    "base64": base64.b64encode(image).decode("ascii"),
+                    "mime_type": content_type,
+                }
+            )
+        message = HumanMessage(content=content)
         try:
             state = self._runnable.invoke({"messages": [message]})
         except Exception as exc:  # noqa: BLE001 - surface any model/runtime failure uniformly
