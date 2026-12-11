@@ -1,6 +1,6 @@
 import { Box, Button, Flex, HStack, Stack, Text } from "@chakra-ui/react";
 
-import type { AnalysisResult, NutritionValues } from "../../api";
+import type { AnalysisResult, FoodState, NutritionValues } from "../../api";
 import { PencilIcon, UndoIcon } from "../icons";
 import { DishCard } from "./DishCard";
 import { ResultHero } from "./ResultHero";
@@ -10,8 +10,13 @@ type ResultsPanelProps = {
   previewUrl: string | null;
   isEdited: boolean;
   pending: Record<string, boolean>;
-  onWeightChange: (dishIndex: number, ingredientIndex: number, weightG: number) => void;
-  onRename: (dishIndex: number, ingredientIndex: number, name: string) => void;
+  onSaveEdit: (
+    dishIndex: number,
+    ingredientIndex: number,
+    name: string,
+    weightG: number,
+    foodState: FoodState,
+  ) => void;
   onRemoveIngredient: (dishIndex: number, ingredientIndex: number) => void;
   onAddIngredient: (dishIndex: number) => void;
   onRetryLookup: (dishIndex: number, ingredientIndex: number) => void;
@@ -29,8 +34,7 @@ export function ResultsPanel({
   previewUrl,
   isEdited,
   pending,
-  onWeightChange,
-  onRename,
+  onSaveEdit,
   onRemoveIngredient,
   onAddIngredient,
   onRetryLookup,
@@ -84,8 +88,7 @@ export function ResultsPanel({
           dish={dish}
           dishIndex={dishIndex}
           pending={pending}
-          onWeightChange={onWeightChange}
-          onRename={onRename}
+          onSaveEdit={onSaveEdit}
           onRemoveIngredient={onRemoveIngredient}
           onAddIngredient={onAddIngredient}
           onRetryLookup={onRetryLookup}

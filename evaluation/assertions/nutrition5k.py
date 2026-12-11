@@ -15,9 +15,14 @@ nutrition are estimates, so no mass/calorie/macro comparison is enforced here. D
 matching and nutrition-scaling tests live with the backend unit tests (``backend/tests``) and are
 kept separate from this image evaluation.
 
-Expected values are read from the test variables (``context["vars"]``), never hardcoded:
-    expected_dishes       "name;name;..."  (foods expected to be identified as dishes)
-    expected_ingredients  "name;name;..."  (ingredients expected to be identified)
+Expected values are read from the test variables (``context["vars"]``), never hardcoded, and the
+two channels are kept strictly separate:
+    expected_dishes       genuine dish-level labels ("name;name;..."), or empty to skip the check
+    expected_ingredients  ingredient-level labels ("name;name;...")
+
+Nutrition5k labels foods at the ingredient level and does not name dishes, so ``expected_dishes``
+is empty for those samples and dish identification is skipped rather than scoring the returned
+dish names against ingredient labels.
 
 Matching tolerances are read from the assertion config (``context["config"]``):
     min_precision, min_recall
@@ -35,6 +40,11 @@ DEFAULT_MIN_RECALL = 0.5
 
 def _fail(reason: str) -> dict[str, Any]:
     return {"pass": False, "score": 0.0, "reason": reason}
+
+
+def _skip(reason: str) -> dict[str, Any]:
+    """A non-failing result for an assertion that has no ground truth to evaluate."""
+    return {"pass": True, "score": 0.0, "reason": reason}
 
 
 def _guarded(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
@@ -158,9 +168,19 @@ def _identify(
 
 @_guarded
 def get_assert_dishes(output: Any, context: Any) -> dict[str, Any]:
-    """Dish identification: expected foods matched against the returned dish names."""
+    """Dish identification against genuine dish-level ground truth.
+
+    ``vars.expected_dishes`` must hold only dish-level labels. When it is absent or empty the
+    sample has no reliable dish-level ground truth (Nutrition5k labels are ingredient-level), so
+    the assertion is skipped instead of scoring the returned dish names against ingredient labels.
+    """
     data, variables, config = _prepare(output, context)
     expected = _expected_names(variables, "expected_dishes")
+    if not expected:
+        return _skip(
+            "dish identification SKIPPED: no genuine dish-level ground truth "
+            "(vars.expected_dishes is empty or absent)"
+        )
     actual = [str(dish.get("name", "")) for dish in _iter_dishes(data)]
     actual = [name for name in actual if name.strip()]
     return _identify(data, expected, actual, config, "dish identification")

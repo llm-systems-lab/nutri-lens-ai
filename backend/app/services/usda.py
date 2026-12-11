@@ -142,15 +142,27 @@ FORM_TERMS = frozenset(
 #                           FOOD_TERM_PENALTY, so a shared modifier cannot carry an unrelated
 #                           composite dish, while a category prefix like "fish" for salmon is
 #                           exempt
+#   primary name (-1.0 per term) - each word in the candidate's primary name (before the first
+#                           comma) that is neither in the query nor a related/descriptive word
+#                           subtracts PRIMARY_EXTRA_PENALTY, so a query token embedded in a
+#                           different compound food name (e.g. "apple" inside "Rose-apples") is
+#                           rejected instead of accepted on the shared token alone
 #
 # With these weights, a candidate must match every query food token and its head word to reach
-# MIN_MATCH_SCORE (1.0 + 0.5 = 1.5), so the first search result is never taken blindly.
+# MIN_MATCH_SCORE (1.0 + 0.5 = 1.5), so the first search result is never taken blindly. The
+# unrelated-food and extra-primary-name penalties can push an otherwise matching candidate back
+# below the threshold (e.g. "Rose-apples, raw" for the query "apple").
 RELEVANCE_WEIGHT = 1.0
 HEAD_WEIGHT = 0.5
 SPECIFICITY_WEIGHT = 0.5
 STATE_WEIGHT = 0.4
 FORM_WEIGHT = 0.4
 FOOD_TERM_PENALTY = 0.6
+# Penalty per extra word in the candidate's primary food name (the part before the first comma)
+# that is neither in the query nor a related/descriptive word. USDA lists the food itself first,
+# so an extra unrelated word there means a different food: for the query "apple", "Rose-apples"
+# must not win just because it contains the token "apple".
+PRIMARY_EXTRA_PENALTY = 1.0
 MATCH_STATE_VALUE = 1.0
 CONFLICTING_STATE_VALUE = -1.0
 MATCH_FORM_VALUE = 1.0
@@ -293,6 +305,18 @@ def _form_term(query_set: set[str], candidate_set: set[str]) -> float:
     return 0.0
 
 
+def _primary_tokens(description: str) -> list[str]:
+    """Content tokens of a food's primary name (the text before the first comma).
+
+    USDA names the food itself first, then comma-separated qualifiers, e.g. ``Apple, raw`` versus
+    ``Rose-apples, raw``. Comparing a query against the primary name keeps a token that only
+    appears inside a different compound name (``apple`` in ``rose apple``) from counting as the
+    same food.
+    """
+    primary = description.split(",", 1)[0]
+    return _content_tokens(primary)
+
+
 class InvalidNutrient(BaseModel):
     """A USDA nutrient entry that could not be used (negative or non-finite value)."""
 
@@ -321,6 +345,8 @@ class ScoreBreakdown(BaseModel):
     form: float = 0.0
     unrelated_food_penalty: float = 0.0
     unrelated_food_terms: list[str] = []
+    primary_penalty: float = 0.0
+    extra_primary_terms: list[str] = []
     total: float = 0.0
 
 
@@ -345,6 +371,20 @@ def explain_candidate(query: str, state: FoodState, match: FoodMatch) -> "ScoreB
     )
     unrelated_food_penalty = FOOD_TERM_PENALTY * len(unrelated_food_terms)
 
+    # A query token that appears in the candidate's primary name, alongside other words that are
+    # not part of the query and not related/descriptive, signals a different compound food (e.g.
+    # "apple" inside "rose apple"). Penalize those extra primary words so the shared token alone
+    # cannot win.
+    primary_set = set(_primary_tokens(match.description))
+    extra_primary_terms: list[str] = []
+    if primary_set & query_set:
+        extra_primary_terms = sorted(
+            token
+            for token in primary_set
+            if token not in query_set and token not in related_terms and token not in FORM_TERMS
+        )
+    primary_penalty = PRIMARY_EXTRA_PENALTY * len(extra_primary_terms)
+
     total = (
         RELEVANCE_WEIGHT * relevance
         + HEAD_WEIGHT * head_match
@@ -352,6 +392,7 @@ def explain_candidate(query: str, state: FoodState, match: FoodMatch) -> "ScoreB
         + STATE_WEIGHT * state_term
         + FORM_WEIGHT * form_term
         - unrelated_food_penalty
+        - primary_penalty
     )
     return ScoreBreakdown(
         relevance=relevance,
@@ -361,6 +402,8 @@ def explain_candidate(query: str, state: FoodState, match: FoodMatch) -> "ScoreB
         form=FORM_WEIGHT * form_term,
         unrelated_food_penalty=unrelated_food_penalty,
         unrelated_food_terms=unrelated_food_terms,
+        primary_penalty=primary_penalty,
+        extra_primary_terms=extra_primary_terms,
         total=total,
     )
 

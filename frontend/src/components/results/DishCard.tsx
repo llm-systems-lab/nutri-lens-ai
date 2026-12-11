@@ -1,6 +1,6 @@
 import { Box, Button, Flex, Heading, HStack, Text, VStack } from "@chakra-ui/react";
 
-import type { AnalyzedDish, NutritionValues } from "../../api";
+import type { AnalyzedDish, FoodState, NutritionValues } from "../../api";
 import { PlusIcon } from "../icons";
 import { IngredientRow } from "./IngredientRow";
 import { MacroStrip } from "./MacroStrip";
@@ -10,8 +10,13 @@ type DishCardProps = {
   dish: AnalyzedDish;
   dishIndex: number;
   pending: Record<string, boolean>;
-  onWeightChange: (dishIndex: number, ingredientIndex: number, weightG: number) => void;
-  onRename: (dishIndex: number, ingredientIndex: number, name: string) => void;
+  onSaveEdit: (
+    dishIndex: number,
+    ingredientIndex: number,
+    name: string,
+    weightG: number,
+    foodState: FoodState,
+  ) => void;
   onRemoveIngredient: (dishIndex: number, ingredientIndex: number) => void;
   onAddIngredient: (dishIndex: number) => void;
   onRetryLookup: (dishIndex: number, ingredientIndex: number) => void;
@@ -27,8 +32,7 @@ export function DishCard({
   dish,
   dishIndex,
   pending,
-  onWeightChange,
-  onRename,
+  onSaveEdit,
   onRemoveIngredient,
   onAddIngredient,
   onRetryLookup,
@@ -93,8 +97,9 @@ export function DishCard({
               key={ingredient.id ?? `${ingredient.name}-${ingredientIndex}`}
               ingredient={ingredient}
               lookupLoading={pending[`${dishIndex}:${ingredientIndex}`] === true}
-              onChangeWeight={(weightG) => onWeightChange(dishIndex, ingredientIndex, weightG)}
-              onRename={(name) => onRename(dishIndex, ingredientIndex, name)}
+              onSave={(name, weightG, foodState) =>
+                onSaveEdit(dishIndex, ingredientIndex, name, weightG, foodState)
+              }
               onRemove={() => onRemoveIngredient(dishIndex, ingredientIndex)}
               onRetryLookup={() => onRetryLookup(dishIndex, ingredientIndex)}
               onSetManualNutrition={(values) =>

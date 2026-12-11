@@ -85,7 +85,9 @@ defaultTest:
           );
         });
 
-    # Dish identification: expected foods (vars.expected_dishes) vs the returned dish names.
+    # Dish identification: genuine dish-level ground truth (vars.expected_dishes) vs returned dish
+    # names. Nutrition5k provides no dish-level labels, so expected_dishes is empty for these
+    # samples and the check is skipped -- it never falls back to ingredient labels.
     - type: python
       metric: dish-identification
       value: file://assertions/nutrition5k.py:get_assert_dishes
@@ -103,14 +105,16 @@ defaultTest:
 
 tests:
   # Paths are resolved relative to the evaluation/ directory by the provider.
-  # Values mirror dataset/metadata.csv.
+  # Values mirror dataset/metadata.csv. expected_dishes is intentionally empty: Nutrition5k has no
+  # dish-level ground truth, so dish-identification is skipped for these samples (see defaultTest).
+  # expected_ingredients carries the ingredient-level ground truth and is evaluated on its own.
   - description: dish_1565035802 (mixed vegetable plate)
     vars:
       image: dataset/images/dish_1565035802.jpg
       image_id: dish_1565035802
       filename: dish_1565035802.jpg
       source: Nutrition5k
-      expected_dishes: "onion;tomato;cauliflower;bell pepper"
+      expected_dishes: ""
       expected_ingredients: "onions;cherry tomatoes;cauliflower;bell peppers"
       notes: "Mixed vegetable plate; components may be grouped as one dish or listed separately"
 
@@ -120,7 +124,7 @@ tests:
       image_id: dish_1562774475
       filename: dish_1562774475.jpg
       source: Nutrition5k
-      expected_dishes: "sausage;roasted potato"
+      expected_dishes: ""
       expected_ingredients: "sausage;roasted potatoes"
       notes: "Two components plated together"
 
@@ -130,7 +134,7 @@ tests:
       image_id: dish_1563555543
       filename: dish_1563555543.jpg
       source: Nutrition5k
-      expected_dishes: "scrambled eggs;pineapple"
+      expected_dishes: ""
       expected_ingredients: "scrambled eggs;pineapple"
       notes: "Breakfast plate with two separate foods"
 
@@ -140,7 +144,7 @@ tests:
       image_id: dish_1566328805
       filename: dish_1566328805.jpg
       source: Nutrition5k
-      expected_dishes: "cherry tomatoes;pizza;chicken;pineapple"
+      expected_dishes: ""
       expected_ingredients: "cherry tomatoes;pizza;chicken;pineapple"
       notes: "Four foods; pizza is a composite dish"
 
@@ -150,6 +154,6 @@ tests:
       image_id: dish_1557861837
       filename: dish_1557861837.jpg
       source: Nutrition5k
-      expected_dishes: "eggplant;caesar salad;fish"
+      expected_dishes: ""
       expected_ingredients: "eggplant;caesar salad;fish"
       notes: "Caesar salad is a composite dish; eggplant and fish are separate"

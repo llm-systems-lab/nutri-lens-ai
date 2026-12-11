@@ -8,15 +8,16 @@ import {
   type NutritionValues,
 } from "../api";
 import { updateHistoryEntry } from "../lib/history";
+import { DEFAULT_FOOD_STATE } from "../lib/ingredient";
 import {
   addIngredient,
   applyLookup,
   clearNutrition,
   ensureIngredientIds,
-  renameIngredient,
   removeIngredient,
   setIngredientWeight,
   setManualNutrition,
+  updateIngredientDetails,
   zeroNutrition,
 } from "../lib/recalculate";
 import { clearEditedResult, loadEditedResult, saveEditedResult } from "../lib/session";
@@ -108,13 +109,6 @@ export function useResultEditor(original: AnalysisResult | null, historyId: stri
     [commit],
   );
 
-  const setWeight = useCallback(
-    (dishIndex: number, ingredientIndex: number, weightG: number) => {
-      commit(setIngredientWeight(resultRef.current, dishIndex, ingredientIndex, weightG));
-    },
-    [commit],
-  );
-
   const removeAt = useCallback(
     (dishIndex: number, ingredientIndex: number) => {
       commit(removeIngredient(resultRef.current, dishIndex, ingredientIndex));
@@ -129,12 +123,33 @@ export function useResultEditor(original: AnalysisResult | null, historyId: stri
     [commit],
   );
 
-  const renameAt = useCallback(
-    (dishIndex: number, ingredientIndex: number, name: string) => {
-      const ingredient = resultRef.current.dishes[dishIndex]?.ingredients[ingredientIndex];
-      commit(renameIngredient(resultRef.current, dishIndex, ingredientIndex, name));
-      if (ingredient && name.trim()) {
-        void runLookup(dishIndex, ingredientIndex, name, ingredient.food_state ?? "unknown", ingredient.id);
+  /**
+   * Save an edited ingredient (name, weight, and/or preparation state). The name/state always
+   * apply to the ingredient itself — never the parent dish. When the name or state changes the
+   * previous USDA match is cleared and a fresh lookup runs; a weight-only change just rescales.
+   */
+  const editAt = useCallback(
+    (
+      dishIndex: number,
+      ingredientIndex: number,
+      name: string,
+      weightG: number,
+      foodState: FoodState,
+    ) => {
+      const previous = resultRef.current.dishes[dishIndex]?.ingredients[ingredientIndex];
+      if (!previous) return;
+      const detailsChanged =
+        previous.name !== name || (previous.food_state ?? DEFAULT_FOOD_STATE) !== foodState;
+
+      let next = resultRef.current;
+      if (detailsChanged) {
+        next = updateIngredientDetails(next, dishIndex, ingredientIndex, name, foodState);
+      }
+      next = setIngredientWeight(next, dishIndex, ingredientIndex, weightG);
+      commit(next);
+
+      if (detailsChanged && name.trim()) {
+        void runLookup(dishIndex, ingredientIndex, name, foodState, previous.id);
       }
     },
     [commit, runLookup],
@@ -190,10 +205,9 @@ export function useResultEditor(original: AnalysisResult | null, historyId: stri
     result,
     isEdited,
     pending,
-    setWeight,
+    editAt,
     removeAt,
     addAt,
-    renameAt,
     relookupAt,
     setManual,
     clearNutritionAt,

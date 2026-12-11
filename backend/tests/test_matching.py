@@ -108,6 +108,48 @@ def test_match_apples_uses_singular_name() -> None:
     assert decision.match.fdc_id == 300
 
 
+def test_match_apple_raw_does_not_match_rose_apples() -> None:
+    # "Rose-apples, raw" shares the token "apple" and matches the state, but it is a different
+    # food, so it must not be accepted on the shared token alone.
+    client = FakeClient({"apple": [_food(350, "Rose-apples, raw")]})
+    decision = FoodMatcher(client).match("apple", FoodState.RAW)
+
+    assert decision.status is MatchStatus.UNMATCHED
+    assert decision.match is None
+
+
+def test_match_apple_raw_prefers_generic_raw_apple() -> None:
+    client = FakeClient(
+        {
+            "apple": [
+                _food(350, "Rose-apples, raw"),
+                _food(300, "Apple, raw, with skin"),
+            ]
+        }
+    )
+    decision = FoodMatcher(client).match("apple", FoodState.RAW)
+
+    assert decision.status is MatchStatus.MATCHED
+    assert decision.match is not None
+    assert decision.match.fdc_id == 300
+
+
+def test_match_apple_raw_unmatched_for_other_compound_apple_names() -> None:
+    client = FakeClient({"apple": [_food(360, "Custard-apple, raw")]})
+    decision = FoodMatcher(client).match("apple", FoodState.RAW)
+
+    assert decision.status is MatchStatus.UNMATCHED
+    assert decision.match is None
+
+
+def test_score_penalizes_extra_primary_name_word() -> None:
+    breakdown = explain_candidate("apple", FoodState.RAW, _food(1, "Rose-apples, raw"))
+
+    assert breakdown.extra_primary_terms == ["rose"]
+    assert breakdown.primary_penalty > 0.0
+    assert breakdown.total < MIN_MATCH_SCORE
+
+
 def test_match_lettuce_ignores_unrelated_candidates() -> None:
     client = FakeClient(
         {"lettuce": [_food(500, "Lettuce, cos or romaine, raw"), _food(501, "Cabbage, raw")]}

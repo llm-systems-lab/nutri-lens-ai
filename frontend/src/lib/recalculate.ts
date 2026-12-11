@@ -2,6 +2,7 @@ import type {
   AnalysisResult,
   AnalyzedDish,
   AnalyzedIngredient,
+  FoodState,
   IngredientLookupResult,
   NutritionValues,
 } from "../api";
@@ -192,18 +193,21 @@ export function addIngredient(result: AnalysisResult, dishIndex: number): Analys
 }
 
 /**
- * Rename an ingredient and clear its previous USDA match so a fresh lookup can resolve it.
- * Nutrition is dropped until the new lookup (or manual entry) supplies values.
+ * Set an ingredient's name and preparation state, clearing any previous USDA match so it is
+ * resolved again. Used when the user edits the name or the state; the parent dish is never
+ * touched.
  */
-export function renameIngredient(
+export function updateIngredientDetails(
   result: AnalysisResult,
   dishIndex: number,
   ingredientIndex: number,
   name: string,
+  foodState: FoodState,
 ): AnalysisResult {
   return mapIngredient(result, dishIndex, ingredientIndex, (ingredient) => ({
     ...ingredient,
     name,
+    food_state: foodState,
     match_status: undefined,
     matched_fdc_id: null,
     matched_description: null,

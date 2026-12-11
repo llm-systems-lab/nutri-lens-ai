@@ -1,6 +1,6 @@
 image_id,filename,source,expected_dishes,expected_ingredients,notes
-dish_1565035802,dish_1565035802.jpg,Nutrition5k,onion;tomato;cauliflower;bell pepper,onions;cherry tomatoes;cauliflower;bell peppers,Mixed vegetable plate; components may be grouped as one dish or listed separately
-dish_1562774475,dish_1562774475.jpg,Nutrition5k,sausage;roasted potato,sausage;roasted potatoes,Two components plated together
-dish_1563555543,dish_1563555543.jpg,Nutrition5k,scrambled eggs;pineapple,scrambled eggs;pineapple,Breakfast plate with two separate foods
-dish_1566328805,dish_1566328805.jpg,Nutrition5k,cherry tomatoes;pizza;chicken;pineapple,cherry tomatoes;pizza;chicken;pineapple,Four foods; pizza is a composite dish
-dish_1557861837,dish_1557861837.jpg,Nutrition5k,eggplant;caesar salad;fish,eggplant;caesar salad;fish,Caesar salad is a composite dish; eggplant and fish are separate
+dish_1565035802,dish_1565035802.jpg,Nutrition5k,,onions;cherry tomatoes;cauliflower;bell peppers,Mixed vegetable plate; Nutrition5k is ingredient-level so no dish-level ground truth
+dish_1562774475,dish_1562774475.jpg,Nutrition5k,,sausage;roasted potatoes,Two components plated together; no dish-level ground truth
+dish_1563555543,dish_1563555543.jpg,Nutrition5k,,scrambled eggs;pineapple,Breakfast plate with two separate foods; no dish-level ground truth
+dish_1566328805,dish_1566328805.jpg,Nutrition5k,,cherry tomatoes;pizza;chicken;pineapple,Four foods; pizza is a composite food but Nutrition5k has no dish-level label
+dish_1557861837,dish_1557861837.jpg,Nutrition5k,,eggplant;caesar salad;fish,Caesar salad is a composite food but Nutrition5k has no dish-level label

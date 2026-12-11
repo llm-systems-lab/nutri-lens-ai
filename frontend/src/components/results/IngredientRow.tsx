@@ -6,6 +6,7 @@ import {
   HStack,
   IconButton,
   Input,
+  Select,
   Spinner,
   Tag,
   Text,
@@ -13,8 +14,13 @@ import {
   VStack,
 } from "@chakra-ui/react";
 
-import type { AnalyzedIngredient, NutritionValues } from "../../api";
-import { FOOD_STATE_LABEL, ingredientStatus } from "../../lib/ingredient";
+import type { AnalyzedIngredient, FoodState, NutritionValues } from "../../api";
+import {
+  DEFAULT_FOOD_STATE,
+  FOOD_STATE_LABEL,
+  FOOD_STATE_OPTIONS,
+  ingredientStatus,
+} from "../../lib/ingredient";
 import {
   formatGrams,
   identificationConfidence,
@@ -50,8 +56,7 @@ function nutritionToDrafts(nutrition: NutritionValues | null): Record<string, st
 type IngredientRowProps = {
   ingredient: AnalyzedIngredient;
   lookupLoading: boolean;
-  onChangeWeight: (weightG: number) => void;
-  onRename: (name: string) => void;
+  onSave: (name: string, weightG: number, foodState: FoodState) => void;
   onRemove: () => void;
   onRetryLookup: () => void;
   onSetManualNutrition: (values: NutritionValues) => void;
@@ -61,15 +66,14 @@ type IngredientRowProps = {
 export function IngredientRow({
   ingredient,
   lookupLoading,
-  onChangeWeight,
-  onRename,
+  onSave,
   onRemove,
   onRetryLookup,
   onSetManualNutrition,
   onClearNutrition,
 }: IngredientRowProps) {
   const status = ingredientStatus(ingredient);
-  const state = ingredient.food_state ?? "unknown";
+  const state = ingredient.food_state ?? DEFAULT_FOOD_STATE;
   const hasNutrition = ingredient.nutrition != null;
   const isManual = ingredient.manual_nutrition === true;
   // An agent estimate is nutrition that is neither manual nor a USDA match; derive it without
@@ -91,6 +95,7 @@ export function IngredientRow({
   const [draftWeight, setDraftWeight] = useState(
     String(round(ingredient.estimated_weight_g, 1)),
   );
+  const [draftState, setDraftState] = useState<FoodState>(state);
   const [nutritionDraft, setNutritionDraft] = useState<Record<string, string>>(() =>
     nutritionToDrafts(ingredient.nutrition_per_100g ?? null),
   );
@@ -99,6 +104,7 @@ export function IngredientRow({
   const startEdit = () => {
     setDraftName(ingredient.name);
     setDraftWeight(String(round(ingredient.estimated_weight_g, 1)));
+    setDraftState(state);
     setError(null);
     setMode("edit");
   };
@@ -125,8 +131,7 @@ export function IngredientRow({
       setError(`Enter a weight greater than 0 and up to ${MAX_WEIGHT_G} g.`);
       return;
     }
-    if (name !== ingredient.name) onRename(name);
-    onChangeWeight(round(parsed, 1));
+    onSave(name, round(parsed, 1), draftState);
     setMode("view");
     setError(null);
   };
@@ -225,6 +230,20 @@ export function IngredientRow({
                 g
               </Text>
             </HStack>
+            <Select
+              size="sm"
+              w="128px"
+              value={draftState}
+              borderColor={error ? "red.400" : "app.border"}
+              onChange={(event) => setDraftState(event.target.value as FoodState)}
+              aria-label={`Preparation state for ${draftName || "new ingredient"}`}
+            >
+              {FOOD_STATE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
             <IconButton
               aria-label="Save ingredient"
               icon={<CheckIcon boxSize={4} />}

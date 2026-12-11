@@ -147,8 +147,7 @@ function ResultsEditor({ navigate, historyId }: { navigate: Navigate; historyId:
             previewUrl={stored.imagePreview}
             isEdited={editor.isEdited}
             pending={editor.pending}
-            onWeightChange={editor.setWeight}
-            onRename={editor.renameAt}
+            onSaveEdit={editor.editAt}
             onRemoveIngredient={editor.removeAt}
             onAddIngredient={editor.addAt}
             onRetryLookup={editor.relookupAt}

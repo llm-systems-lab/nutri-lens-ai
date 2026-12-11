@@ -14,6 +14,8 @@ kept separate from this image evaluation.
 - `promptfooconfig.yaml` — provider, the five test cases, and the shared assertions.
 - `providers/nutrilens.py` — Python provider implementing `call_api(prompt, options, context)`.
 - `assertions/nutrition5k.py` — custom dish/ingredient identification assertions.
+- `tests/test_dish_identification.py` — pytest regression tests for the assertion logic
+  (skipping when there is no dish-level ground truth, and channel separation).
 - `dataset/metadata.csv` — Nutrition5k metadata: image id, filename, source, expected dishes,
   expected ingredients, and notes.
 - `dataset/images/` — the Nutrition5k sample images.
@@ -64,9 +66,14 @@ NUTRILENS_API_URL=http://127.0.0.1:8000 npx promptfoo eval
 | `image_id`             | Nutrition5k image id (e.g. `dish_1557861837`)                 |
 | `filename`             | Image file name under `dataset/images/`                       |
 | `source`               | Dataset the sample comes from (`Nutrition5k`)                 |
-| `expected_dishes`      | Foods expected to be identified as dishes (`;`-separated)     |
-| `expected_ingredients` | Ingredients expected to be identified (`;`-separated)         |
+| `expected_dishes`      | **Genuine dish-level** labels (`;`-separated); empty when the sample has no dish-level ground truth |
+| `expected_ingredients` | Ingredient-level labels (`;`-separated)                       |
 | `notes`                | Free-form context about the plate/grouping                    |
+
+`expected_dishes` and `expected_ingredients` are kept strictly separate. Nutrition5k labels foods
+at the ingredient level and does not name dishes, so `expected_dishes` is empty for every current
+sample and dish identification is skipped for them (see below); it never falls back to ingredient
+labels.
 
 The same values are mirrored in the `tests:` vars of `promptfooconfig.yaml` so each sample is
 self-contained when run.
@@ -92,13 +99,29 @@ fails the assertions.
    dish.
 4. `gemini-estimates-valid` — the agent's estimates are valid **when provided**: every
    `estimated_weight_g` is positive and any `nutrition_per_100g` uses non-negative values.
-5. `dish-identification` — `expected_dishes` matched against the returned dish names
-   (precision/recall; recall-focused, since splitting or grouping a plate is allowed).
+5. `dish-identification` — genuine dish-level labels (`expected_dishes`) matched against the
+   returned dish names (precision/recall). When `expected_dishes` is empty the sample has no
+   reliable dish-level ground truth, so the check is **skipped** (reported as a pass with a
+   `SKIPPED` reason); it never scores the returned dishes against ingredient labels.
 6. `ingredient-identification` — `expected_ingredients` matched against the returned ingredient
-   names (precision/recall).
+   names (precision/recall), evaluated independently of `expected_dishes`.
 
 > Note: `POST /api/v1/analyze` returns the vision agent's complete initial analysis (dishes,
 > ingredients, weights, and its own nutrition estimates) and does not compute totals; USDA
 > matching and calorie/macro totals happen in the client, so weight/calorie/macro accuracy is not
 > asserted here. The five sampled photos are expected to be real food images, so a live run
 > should return HTTP `200`; a non-food image would return HTTP `422` (rejection).
+
+## Regression tests
+
+The assertion logic has pytest regression tests (no new dependencies; pytest comes from the
+backend environment). Run them from the backend directory:
+
+```bash
+cd backend
+uv run pytest ../evaluation/tests -q
+```
+
+They cover the metadata cases: dish identification is skipped (not failed) when `expected_dishes`
+is absent or empty, genuine dish-level labels are evaluated against dish names, and the dish and
+ingredient channels stay strictly separate (ingredient labels are never used as expected dishes).
