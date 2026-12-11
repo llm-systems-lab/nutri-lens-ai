@@ -91,16 +91,16 @@ defaultTest:
 
 tests:
   # Paths are resolved relative to the evaluation/ directory by the provider.
-  # - description: dish_1565035802 (onion, tomato, cauliflower, peppers)
-  #   vars:
-  #     image: dataset/images/dish_1565035802.jpg
-  #     dish_id: dish_1565035802
-  #     expected_calories: 69.200005
-  #     expected_mass_g: 250.000000
-  #     expected_fat_g: 0.571000
-  #     expected_carbs_g: 14.785000
-  #     expected_protein_g: 3.714000
-  #     ingredients: "onions:39.000000;cherry tomatoes:65.000000;cauliflower:110.000000;bell peppers:36.000000"
+  - description: dish_1565035802 (onion, tomato, cauliflower, peppers)
+    vars:
+      image: dataset/images/dish_1565035802.jpg
+      dish_id: dish_1565035802
+      expected_calories: 69.200005
+      expected_mass_g: 250.000000
+      expected_fat_g: 0.571000
+      expected_carbs_g: 14.785000
+      expected_protein_g: 3.714000
+      ingredients: "onions:39.000000;cherry tomatoes:65.000000;cauliflower:110.000000;bell peppers:36.000000"
 
   - description: dish_1562774475 (sausage, roasted potatoes)
     vars:
@@ -113,35 +113,35 @@ tests:
       expected_protein_g: 14.556001
       ingredients: "sausage:69.000000;roasted potatoes:59.000000"
 
-  # - description: dish_1563555543 (scrambled eggs, pineapple)
-  #   vars:
-  #     image: dataset/images/dish_1563555543.jpg
-  #     dish_id: dish_1563555543
-  #     expected_calories: 268.380005
-  #     expected_mass_g: 280.000000
-  #     expected_fat_g: 14.559000
-  #     expected_carbs_g: 21.466000
-  #     expected_protein_g: 13.845000
-  #     ingredients: "scrambled eggs:131.000000;pineapple:149.000000"
+  - description: dish_1563555543 (scrambled eggs, pineapple)
+    vars:
+      image: dataset/images/dish_1563555543.jpg
+      dish_id: dish_1563555543
+      expected_calories: 268.380005
+      expected_mass_g: 280.000000
+      expected_fat_g: 14.559000
+      expected_carbs_g: 21.466000
+      expected_protein_g: 13.845000
+      ingredients: "scrambled eggs:131.000000;pineapple:149.000000"
 
-  # - description: dish_1566328805 (tomato, pizza, chicken, pineapple)
-  #   vars:
-  #     image: dataset/images/dish_1566328805.jpg
-  #     dish_id: dish_1566328805
-  #     expected_calories: 927.809998
-  #     expected_mass_g: 488.000000
-  #     expected_fat_g: 28.737000
-  #     expected_carbs_g: 85.054001
-  #     expected_protein_g: 77.984001
-  #     ingredients: "cherry tomatoes:36.000000;pizza:233.000000;chicken:167.000000;pineapple:52.000000"
+  - description: dish_1566328805 (tomato, pizza, chicken, pineapple)
+    vars:
+      image: dataset/images/dish_1566328805.jpg
+      dish_id: dish_1566328805
+      expected_calories: 927.809998
+      expected_mass_g: 488.000000
+      expected_fat_g: 28.737000
+      expected_carbs_g: 85.054001
+      expected_protein_g: 77.984001
+      ingredients: "cherry tomatoes:36.000000;pizza:233.000000;chicken:167.000000;pineapple:52.000000"
 
-  # - description: dish_1557861837 (eggplant, caesar salad, fish)
-  #   vars:
-  #     image: dataset/images/dish_1557861837.jpg
-  #     dish_id: dish_1557861837
-  #     expected_calories: 61.883999
-  #     expected_mass_g: 123.000000
-  #     expected_fat_g: 5.827000
-  #     expected_carbs_g: 4.460000
-  #     expected_protein_g: 8.698000
-  #     ingredients: "eggplant:53.000000;caesar salad:31.000000;fish:39.000000"
+  - description: dish_1557861837 (eggplant, caesar salad, fish)
+    vars:
+      image: dataset/images/dish_1557861837.jpg
+      dish_id: dish_1557861837
+      expected_calories: 61.883999
+      expected_mass_g: 123.000000
+      expected_fat_g: 5.827000
+      expected_carbs_g: 4.460000
+      expected_protein_g: 8.698000
+      ingredients: "eggplant:53.000000;caesar salad:31.000000;fish:39.000000"
