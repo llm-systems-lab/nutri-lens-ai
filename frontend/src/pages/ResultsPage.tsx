@@ -146,8 +146,14 @@ function ResultsEditor({ navigate, historyId }: { navigate: Navigate; historyId:
             result={editor.result}
             previewUrl={stored.imagePreview}
             isEdited={editor.isEdited}
+            pending={editor.pending}
             onWeightChange={editor.setWeight}
+            onRename={editor.renameAt}
             onRemoveIngredient={editor.removeAt}
+            onAddIngredient={editor.addAt}
+            onRetryLookup={editor.relookupAt}
+            onSetManualNutrition={editor.setManual}
+            onClearNutrition={editor.clearNutritionAt}
             onReset={editor.reset}
           />
         </Box>

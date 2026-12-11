@@ -5,8 +5,27 @@ Monorepo for the NutriLens AI application.
 - `frontend/` — React + TypeScript + Vite (managed with **Yarn**)
 - `backend/` — Python + FastAPI (managed with **uv**)
 
-This is an early scaffold. It exposes a health check and a food-photo analysis endpoint that
-uses a LangChain Gemini vision agent and the USDA FoodData Central API (no persistence yet).
+NutriLens turns a food photo into a nutrition breakdown through a **user-controlled** flow:
+
+1. The user uploads a food photo.
+2. A LangChain Gemini vision agent performs the **complete initial analysis**: it identifies the
+   visible dishes and ingredients and returns its best estimates — names, preparation state,
+   rough weights, per-ingredient confidences, and its own nutrition estimates (per 100 g).
+   Every value is an estimate the user can correct, never a guaranteed fact.
+3. The results are displayed **as the agent produced them** — the app never independently replaces
+   or overrides the agent's estimates on load. The user can review and correct: edit ingredient
+   names and weights, add ingredients, remove ingredients, and enter nutrition manually.
+4. When an ingredient is **added or renamed**, the frontend looks it up in USDA FoodData Central
+   through the backend. A suitable match shows the selected food and its nutrition per 100 g; an
+   unmatched ingredient is clearly marked and can be given manual nutrition.
+5. Calories and macros are computed **deterministically in the browser** from the confirmed
+   weights and per-100 g nutrition (whether the agent's estimate, a USDA match, or manual entry).
+   Missing nutrition is never counted as zero and totals are flagged as partial.
+
+The only deterministic logic is USDA lookup, nutrition scaling, and totals calculation. Both the
+original AI analysis and any subsequent user edits are preserved in history.
+
+There is no persistence on the backend; history lives in the browser (IndexedDB).
 
 ## Prerequisites
 
@@ -39,7 +58,6 @@ Both `.env` files are gitignored and must never be committed.
 | `backend/.env`  | `USDA_API_KEY`  | USDA FoodData Central API key                                     |
 | `backend/.env`  | `USDA_BASE_URL` | USDA FoodData Central base URL (default `https://api.nal.usda.gov/fdc/v1`) |
 | `backend/.env`  | `MATCH_MIN_SCORE` | USDA candidate match threshold (default `1.5`)                  |
-| `backend/.env`  | `MATCH_AMBIGUOUS_MARGIN` | Minimum score lead over the runner-up (default `0.25`)   |
 | `frontend/.env` | `VITE_API_URL`  | Base URL of the backend API                                       |
 
 Backend settings load from `backend/.env` via `backend/app/config.py` (pydantic-settings).
@@ -50,8 +68,8 @@ secret in `frontend/.env`.
 Get a free USDA key at <https://fdc.nal.usda.gov/api-key-signup.html> and a Google AI Studio
 key at <https://ai.google.dev/gemini-api/docs/api-key>.
 
-The configured `GEMINI_MODEL` must support image input, tool calling, and structured output.
-`gemini-2.5-flash` supports all three.
+The configured `GEMINI_MODEL` must support image input and structured output.
+`gemini-2.5-flash` supports both.
 
 ### 2. Backend
 
@@ -83,11 +101,21 @@ the analysis (and the original photo preview) from `sessionStorage`, so a refres
 results. Visiting `/results` with no stored analysis redirects back to the upload page; a Back
 button on the results page returns without re-running the analysis.
 
-On `/results` each ingredient can be edited (weight in grams) or removed. Calories and macros are
-recalculated deterministically in the browser from the original `nutrition_per_100g` values and
-the edited weights (no Gemini or USDA calls), with dish and overall totals updating immediately.
-Edits are persisted in `sessionStorage` (a refresh keeps them) and a "Reset changes" action
-restores the original analysis.
+On `/results` every ingredient can be reviewed and corrected:
+
+- Rename an ingredient or change its weight: renaming clears the old match and triggers a fresh
+  USDA lookup; changing the weight only re-scales the existing per-100 g nutrition.
+- Add an ingredient: it opens straight into the name/weight editor, then is looked up.
+- Remove an ingredient.
+- When no suitable USDA match is found the ingredient is marked **No match** and a nutrition
+  value can be entered manually (per 100 g). Manual values are labelled **MANUAL** and can be
+  edited or cleared.
+
+Calories and macros are recalculated deterministically in the browser from the per-100 g values
+and the confirmed weights (no Gemini involved), with dish and overall totals updating
+immediately. Ingredients without nutrition are excluded from the totals and the result is flagged
+**partial**. Edits are persisted in `sessionStorage` (a refresh keeps them) and a
+"Reset changes" action restores the original analysis.
 
 Every analysis is also saved to a local **History** (`/history`) backed by IndexedDB — no backend
 database or API. Each entry stores the original analysis, the current (edited) values, the photo,
@@ -97,69 +125,25 @@ with per-entry delete and "Clear history" (both confirmed). Opening an entry loa
 `/results` without overwriting any other saved analysis. History is trimmed automatically:
 entries older than **3 days** are removed, and at most **15** analyses are kept (oldest first) —
 enforced on app start and before each new save. Each record owns its photo, so removing a record
-also removes its image.
+also removes its image. Records are read back defensively: entries saved by earlier builds with a
+single analysis payload (`result`) or a string/Date timestamp are normalized on read instead of
+being dropped, so previously saved history keeps displaying.
 
 ## API
 
-| Method | Path              | Description                                              |
-| ------ | ----------------- | -------------------------------------------------------- |
-| GET    | `/health`         | Liveness check                                           |
-| POST   | `/api/v1/analyze` | Multipart `file` upload; returns a nutrition analysis    |
+| Method | Path               | Description                                                  |
+| ------ | ------------------ | ------------------------------------------------------------ |
+| GET    | `/health`          | Liveness check                                               |
+| POST   | `/api/v1/analyze`  | Multipart `file` upload; returns the vision agent's full initial analysis (dishes, ingredients, weights, nutrition estimates) |
+| POST   | `/api/v1/usda/lookup` | JSON `{name, food_state}`; USDA lookup for one ingredient |
 
-`POST /api/v1/analyze` accepts `multipart/form-data` with a single `file` field. Allowed types
-are JPEG, PNG, and WebP up to 10 MB. Uploaded images are **not** persisted.
+### `POST /api/v1/analyze`
 
-### How analysis works
-
-1. A LangChain agent (`langchain.agents.create_agent`) backed by `ChatGoogleGenerativeAI`
-   receives the image as multimodal input and returns structured output: whether the image is a
-   food image, a rejection reason when it is not, and the dishes, ingredients, preparation state,
-   estimated weights, and separate identification/portion confidences.
-2. The backend validates `is_food_image` immediately after the vision agent. When the image
-   contains no identifiable food (an animal, person, vehicle, building, landscape, empty or
-   unrelated image, or any non-food object), analysis stops before any USDA work and returns a
-   clear rejection reason. Raw meat is accepted; a living animal is not. Visible people or other
-   objects in the background do not reject an otherwise valid food image.
-3. The **backend** retrieves USDA candidates for each ingredient deterministically
-   (`app/services/matching.py`):
-   - rule-based alternative queries are generated (name, state-qualified forms such as
-     `cooked pasta` / `pasta cooked`, synonyms, reversed word order, fallbacks), and the
-     results are merged and deduplicated by FDC ID;
-   - the name is normalized (lowercased, punctuation stripped, aliases expanded such as
-     `mayo` → `mayonnaise`) while the original name is preserved in the response;
-   - candidates are scored by name relevance, food type, preparation state, form, specificity
-     and an unrelated-food penalty (hierarchy-aware, so `fish` is not penalized for `salmon`).
-4. A **single LLM structured call per dish** (`app/services/selection.py`, `ChatGoogleGenerativeAI`)
-   receives the dish name plus every ingredient (original name, food state, estimated weight)
-   and its candidates (FDC ID, description, data type, nutrition per 100 g). It selects **only
-   from the supplied candidates**, or returns `null` when none is suitable. Every selected FDC
-   ID is validated against the real candidate pool in Python; invalid IDs are ignored.
-5. The backend then multiplies the USDA per-100 g values by each ingredient's estimated weight
-   and sums dish and overall totals. **All calorie and macro arithmetic is done in Python,
-   deterministically** — the model never produces nutrition numbers.
-
-If the LLM selection stage fails, the deterministic matcher decides instead (the safe fallback).
-A `null` selection is not forced into a match: the ingredient is reported as `ambiguous` when
-candidates are near-tied, otherwise `unmatched`.
-
-Notes on the data:
-- Each ingredient carries `food_state` (`raw`, `cooked`, `dried`, `canned`, or `unknown`) and
-  two independent confidences: `identification_confidence` (what the food is) and
-  `portion_confidence` (how sure the weight estimate is). `confidence` is retained as a
-  deprecated alias of `identification_confidence` for API compatibility.
-- `match_status` is `matched`, `unmatched`, or `ambiguous`. Only `matched` sets `matched_fdc_id`
-  / `matched_description`; `ambiguous` means several USDA entries fit too closely to choose.
-- `nutrition_source` records where the values came from (`USDA FoodData Central (<data type>)`).
-- Nutrition is reported **only** when USDA provides a complete set of usable values. When an
-  ingredient has no nutrition (unmatched, ambiguous, or matched-but-incomplete), `nutrition` is
-  `null` and the ingredient is excluded from the totals. USDA values that are negative or
-  non-finite (e.g. a negative "Carbohydrate, by difference") are treated as unavailable — never
-  clamped to zero — and their original nutrient id/name/value is logged for tracing.
-- A dish with any ingredient lacking nutrition is marked `is_partial: true` and lists those
-  names in `missing_ingredients`; the top-level result is likewise `is_partial` with an
-  aggregated `missing_ingredients`. **Partial totals are never presented as complete.**
-
-The response looks like:
+Accepts `multipart/form-data` with a single `file` field. Allowed types are JPEG, PNG, and WebP
+up to 10 MB. Uploaded images are **not** persisted. The response is the vision agent's complete
+initial analysis: dishes, ingredients, estimated weights, confidences, and the agent's own
+nutrition estimates. It includes **no USDA matching** — the agent's estimates are preserved as
+returned and only USDA-matched later, on an explicit user action (add/rename).
 
 ```json
 {
@@ -176,42 +160,98 @@ The response looks like:
           "identification_confidence": 0.95,
           "portion_confidence": 0.4,
           "confidence": 0.95,
-          "match_status": "matched",
-          "matched_fdc_id": 171477,
-          "matched_description": "Chicken, broilers or fryers, breast, meat only, cooked, roasted",
-          "nutrition_source": "USDA FoodData Central (SR Legacy)",
           "nutrition_per_100g": { "calories": 165, "protein_g": 31, "carbs_g": 0, "fat_g": 3.6 },
-          "nutrition": { "calories": 247.5, "protein_g": 46.5, "carbs_g": 0, "fat_g": 5.4 }
-        },
-        {
-          "name": "lettuce",
-          "food_state": "raw",
-          "estimated_weight_g": 50,
-          "identification_confidence": 0.7,
-          "portion_confidence": 0.25,
-          "confidence": 0.7,
-          "match_status": "unmatched",
-          "matched_fdc_id": null,
-          "matched_description": null,
-          "nutrition_source": null,
-          "nutrition_per_100g": null,
-          "nutrition": null
+          "nutrition_source": "Gemini estimate"
         }
-      ],
-      "nutrition": { "calories": 247.5, "protein_g": 46.5, "carbs_g": 0, "fat_g": 5.4 },
-      "is_partial": true,
-      "missing_ingredients": ["lettuce"]
+      ]
     }
-  ],
-  "nutrition": { "calories": 247.5, "protein_g": 46.5, "carbs_g": 0, "fat_g": 5.4 },
-  "is_partial": true,
-  "missing_ingredients": ["lettuce"]
+  ]
 }
 ```
 
-Errors: `415` unsupported type or content mismatch, `413` too large, `400` empty file,
-`422` missing file or no identifiable food, `502` agent/model failure or invalid output,
-`503` missing configuration.
+`confidence` is a deprecated alias of `identification_confidence`, kept for compatibility.
+`nutrition_per_100g` is the agent's own per-100 g estimate and is `null` when the agent cannot
+estimate that food; `nutrition_source` records its origin (`"Gemini estimate"` here, or a USDA or
+manual source once the client sets it).
+
+### `POST /api/v1/usda/lookup`
+
+Looks up one ingredient in USDA FoodData Central. Called by the client whenever an ingredient is
+added or its name changes. Returns the best suitable food with its nutrition per 100 g, or
+`unmatched` when nothing suitable is found (so the user can enter nutrition manually).
+
+```json
+{
+  "status": "matched",
+  "match": {
+    "fdc_id": 171477,
+    "description": "Chicken, broilers or fryers, breast, meat only, cooked, roasted",
+    "data_type": "SR Legacy",
+    "nutrition_per_100g": { "calories": 165, "protein_g": 31, "carbs_g": 0, "fat_g": 3.6 }
+  }
+}
+```
+
+When nothing suitable is found:
+
+```json
+{ "status": "unmatched", "match": null }
+```
+
+Errors: `422` invalid body, `502` USDA request failure, `503` missing configuration.
+
+### How analysis works
+
+1. A LangChain agent (`langchain.agents.create_agent`) backed by `ChatGoogleGenerativeAI`
+   receives the image as multimodal input and returns structured output: whether the image is a
+   food image, a rejection reason when it is not, and — for a food image — the dishes,
+   ingredients, preparation state, estimated weights, separate identification/portion
+   confidences, and the agent's own nutrition estimate per 100 g. This is the complete initial
+   analysis; nothing the agent determines is discarded.
+2. The backend validates `is_food_image` immediately after the vision agent. When the image
+   contains no identifiable food (an animal, person, vehicle, building, landscape, empty or
+   unrelated image, or any non-food object), analysis stops and returns a clear rejection reason.
+   Raw meat is accepted; a living animal is not. Visible people or other objects in the
+   background do not reject an otherwise valid food image.
+3. The frontend displays the agent's analysis as returned. It never independently replaces or
+   overrides an estimate on load, and it does not run USDA matching automatically. Only these
+   deterministic operations run: scaling the per-100 g nutrition to the confirmed weight, and
+   summing dish and overall totals.
+4. When the user **adds or renames** an ingredient, the frontend looks it up deterministically
+   against USDA FoodData Central through `POST /api/v1/usda/lookup`
+   (`app/services/matching.py` + `app/services/usda.py`):
+   - rule-based alternative queries are generated (name, state-qualified forms such as
+     `cooked pasta` / `pasta cooked`, synonyms, reversed word order, fallbacks), and the
+     results are merged and deduplicated by FDC ID;
+   - the name is normalized (lowercased, punctuation stripped, aliases expanded such as
+     `mayo` → `mayonnaise`) while the original name is preserved;
+   - candidates are scored by name relevance, food type, preparation state, form, specificity
+     and an unrelated-food penalty (hierarchy-aware, so `fish` is not penalized for `salmon`);
+   - a candidate must reach `MATCH_MIN_SCORE` and carry a complete set of usable nutrition values
+     to be selected. Otherwise the ingredient is reported `unmatched`.
+5. Calories and macros are computed from the current ingredient data: the agent's estimate, the
+   USDA match, or the user's manual entry, each multiplied by the ingredient's confirmed weight
+   and summed. **All calorie and macro arithmetic is done in the browser, deterministically** —
+   there is no second model call or estimation layer.
+6. Ingredients without nutrition (no estimate, unmatched, awaiting a match, or removed) are
+   excluded from the totals; the result is marked `is_partial: true` and lists the names in
+   `missing_ingredients`. **Partial totals are never presented as complete.**
+
+Notes on the data:
+
+- Each ingredient carries `food_state` (`raw`, `cooked`, `dried`, `canned`, or `unknown`) and two
+  independent confidences from the vision stage: `identification_confidence` (what the food is)
+  and `portion_confidence` (how sure the weight estimate is).
+- `match_status` is `matched` or `unmatched` and only describes a USDA lookup. It is absent for an
+  ingredient that still carries only the agent's estimate. Only `matched` sets `matched_fdc_id` /
+  `matched_description`; older saved results may still use a legacy `ambiguous` value.
+- `nutrition_source` records where the values came from: `Gemini estimate` (the initial analysis),
+  `USDA FoodData Central (<data type>)`, or `Manual entry`. The original agent estimates are never
+  silently overwritten — a rename triggers a user-initiated lookup, changed weights re-scale the
+  same source, and the original analysis is preserved separately in history.
+- Nutrition is used **only** when a complete set of usable values is available. USDA values that
+  are negative or non-finite (e.g. a negative "Carbohydrate, by difference") are treated as
+  unavailable — never clamped to zero — and their original nutrient id/name/value is logged.
 
 ## Development commands
 
@@ -235,19 +275,20 @@ Errors: `415` unsupported type or content mismatch, `413` too large, `400` empty
 │   ├── .env            # backend local values (gitignored)
 │   ├── app/
 │   │   ├── config.py       # settings loaded from backend/.env
-│   │   ├── dependencies.py # builds the shared analyzer (agent + USDA client)
+│   │   ├── dependencies.py # builds the shared analyzer (agent) and USDA matcher
 │   │   ├── main.py         # app + /health endpoint
-│   │   ├── schemas.py      # Pydantic models (dishes, ingredients, nutrition)
-│   │   ├── routers/        # API route modules (/api/v1/analyze)
-│   │   └── services/       # LangChain agent, USDA client + matcher, deterministic analysis
-│   ├── tests/          # pytest suite (agent, USDA, and matching mocked)
+│   │   ├── schemas.py      # Pydantic models (dishes, ingredients, lookup)
+│   │   ├── routers/        # API routes (/api/v1/analyze, /api/v1/usda/lookup)
+│   │   └── services/       # LangChain agent, USDA client + matcher
+│   ├── tests/          # pytest suite (agent, USDA, matcher, endpoints mocked)
 │   └── pyproject.toml
+├── evaluation/         # optional promptfoo harness (see evaluation/README.md)
 └── frontend/           # React + TS + Vite (Yarn)
     ├── .env.example    # frontend env template
     ├── .env            # frontend local values (gitignored)
     ├── src/
     │   ├── api.ts      # API client + shared types
-    │   └── App.tsx     # upload + preview + result UI
+    │   └── App.tsx     # upload + review + result UI
     └── package.json
 ```
 

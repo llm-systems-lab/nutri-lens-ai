@@ -1,6 +1,6 @@
 import { Box, Button, Flex, HStack, Stack, Text } from "@chakra-ui/react";
 
-import type { AnalysisResult } from "../../api";
+import type { AnalysisResult, NutritionValues } from "../../api";
 import { PencilIcon, UndoIcon } from "../icons";
 import { DishCard } from "./DishCard";
 import { ResultHero } from "./ResultHero";
@@ -9,8 +9,18 @@ type ResultsPanelProps = {
   result: AnalysisResult;
   previewUrl: string | null;
   isEdited: boolean;
+  pending: Record<string, boolean>;
   onWeightChange: (dishIndex: number, ingredientIndex: number, weightG: number) => void;
+  onRename: (dishIndex: number, ingredientIndex: number, name: string) => void;
   onRemoveIngredient: (dishIndex: number, ingredientIndex: number) => void;
+  onAddIngredient: (dishIndex: number) => void;
+  onRetryLookup: (dishIndex: number, ingredientIndex: number) => void;
+  onSetManualNutrition: (
+    dishIndex: number,
+    ingredientIndex: number,
+    values: NutritionValues,
+  ) => void;
+  onClearNutrition: (dishIndex: number, ingredientIndex: number) => void;
   onReset: () => void;
 };
 
@@ -18,8 +28,14 @@ export function ResultsPanel({
   result,
   previewUrl,
   isEdited,
+  pending,
   onWeightChange,
+  onRename,
   onRemoveIngredient,
+  onAddIngredient,
+  onRetryLookup,
+  onSetManualNutrition,
+  onClearNutrition,
   onReset,
 }: ResultsPanelProps) {
   return (
@@ -44,7 +60,7 @@ export function ResultsPanel({
                 Results modified
               </Text>
               <Text fontSize="xs" color="app.muted">
-                Weights edited or ingredients removed — totals recalculated.
+                Ingredients added, renamed, or removed — totals recalculated.
               </Text>
             </Box>
           </HStack>
@@ -67,8 +83,14 @@ export function ResultsPanel({
           key={`${dish.name}-${dishIndex}`}
           dish={dish}
           dishIndex={dishIndex}
+          pending={pending}
           onWeightChange={onWeightChange}
+          onRename={onRename}
           onRemoveIngredient={onRemoveIngredient}
+          onAddIngredient={onAddIngredient}
+          onRetryLookup={onRetryLookup}
+          onSetManualNutrition={onSetManualNutrition}
+          onClearNutrition={onClearNutrition}
         />
       ))}
     </Stack>

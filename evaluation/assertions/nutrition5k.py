@@ -1,31 +1,36 @@
-"""Custom Promptfoo assertions comparing a NutriLens analysis to Nutrition5k expectations.
+"""Custom Promptfoo assertions for the NutriLens image evaluation.
 
 Promptfoo runs these via the `python` assertion type with a file reference and a function name,
-e.g. `value: file://assertions/nutrition5k.py:get_assert_calories`. Each function follows the
+e.g. `value: file://assertions/nutrition5k.py:get_assert_ingredients`. Each function follows the
 contract `fn(output, context) -> bool | float | {"pass": bool, "score": float, "reason": str}`.
 
-Expected values are read from the test variables (`context["vars"]`), never hardcoded:
-    ingredients        "name:grams;name:grams;..."  (Nutrition5k ground truth)
-    expected_calories, expected_mass_g, expected_protein_g, expected_carbs_g, expected_fat_g
+Scope: these assertions evaluate the **image analysis** returned by `POST /api/v1/analyze` --
+dish identification and ingredient identification/completeness against the Nutrition5k ground
+truth. The endpoint returns the vision agent's complete initial analysis (dishes, ingredients,
+estimated weights, and the agent's own nutrition estimates); structure and estimate validity are
+checked by the JavaScript assertions in the YAML config.
 
-Numeric tolerances are read from the assertion config (`context["config"]`):
-    relative_tolerance, absolute_tolerance            (numeric metrics)
-    min_precision, min_recall                          (ingredient identification)
+Deliberately out of scope: exact weight, calorie, or macro accuracy. The agent's weights and
+nutrition are estimates, so no mass/calorie/macro comparison is enforced here. Deterministic USDA
+matching and nutrition-scaling tests live with the backend unit tests (``backend/tests``) and are
+kept separate from this image evaluation.
 
-Missing / unmatched ingredients are surfaced explicitly; ingredient nutrition that is absent is
-never treated as zero — the assertions report coverage and rely on USDA-derived totals only.
+Expected values are read from the test variables (``context["vars"]``), never hardcoded:
+    expected_dishes       "name;name;..."  (foods expected to be identified as dishes)
+    expected_ingredients  "name;name;..."  (ingredients expected to be identified)
+
+Matching tolerances are read from the assertion config (``context["config"]``):
+    min_precision, min_recall
 """
 
 from __future__ import annotations
 
 import json
 import re
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 DEFAULT_MIN_PRECISION = 0.5
 DEFAULT_MIN_RECALL = 0.5
-DEFAULT_RELATIVE_TOLERANCE = 0.30
-DEFAULT_ABSOLUTE_TOLERANCE = 25.0
 
 
 def _fail(reason: str) -> dict[str, Any]:
@@ -56,10 +61,17 @@ def _prepare(output: Any, context: Any) -> tuple[dict[str, Any], dict[str, Any],
     return data, variables, config
 
 
-def _iter_ingredients(data: dict[str, Any]):
+def _iter_dishes(data: dict[str, Any]) -> Iterable[dict[str, Any]]:
     for dish in data.get("dishes") or []:
+        if isinstance(dish, dict):
+            yield dish
+
+
+def _iter_ingredients(data: dict[str, Any]) -> Iterable[dict[str, Any]]:
+    for dish in _iter_dishes(data):
         for ingredient in dish.get("ingredients") or []:
-            yield ingredient
+            if isinstance(ingredient, dict):
+                yield ingredient
 
 
 def _normalize_name(name: str) -> str:
@@ -81,84 +93,46 @@ def _names_match(expected: str, actual: str) -> bool:
     return len(overlap) / min(len(e_tokens), len(a_tokens)) >= 0.5
 
 
-def _expected_ingredients(variables: dict[str, Any]) -> list[tuple[str, float | None]]:
-    raw = variables.get("ingredients") or ""
-    parsed: list[tuple[str, float | None]] = []
+def _expected_names(variables: dict[str, Any], key: str) -> list[str]:
+    """Parse a semicolon-separated name list, tolerating a legacy ``name:grams`` entry."""
+    raw = variables.get(key) or ""
+    names: list[str] = []
     for part in str(raw).split(";"):
         part = part.strip()
         if not part:
             continue
-        name, _, grams = part.partition(":")
-        try:
-            grams_value: float | None = float(grams) if grams else None
-        except ValueError:
-            grams_value = None
-        parsed.append((name.strip(), grams_value))
-    return parsed
-
-
-def _within_tolerance(actual: float, expected: float, relative: float, absolute: float) -> bool:
-    deviation = abs(actual - expected)
-    if expected == 0:
-        return deviation <= absolute
-    return deviation <= absolute or deviation / abs(expected) <= relative
-
-
-def _fmt(value: float) -> str:
-    return f"{value:.2f}"
-
-
-def _nutrition(data: dict[str, Any]) -> dict[str, float]:
-    nutrition = data.get("nutrition") or {}
-    return {
-        "calories": float(nutrition.get("calories", 0.0)),
-        "protein_g": float(nutrition.get("protein_g", 0.0)),
-        "carbs_g": float(nutrition.get("carbs_g", 0.0)),
-        "fat_g": float(nutrition.get("fat_g", 0.0)),
-    }
+        name = part.partition(":")[0].strip()
+        if name:
+            names.append(name)
+    return names
 
 
 def _coverage_note(data: dict[str, Any]) -> str:
-    """Describe missing/unmatched ingredients so absent nutrition is never mistaken for zero."""
-    unmatched = [
-        str(ing.get("name"))
-        for ing in _iter_ingredients(data)
-        if ing.get("match_status") != "matched"
-    ]
-    without_nutrition = [
-        str(ing.get("name")) for ing in _iter_ingredients(data) if ing.get("nutrition") is None
-    ]
-    missing = [str(name) for name in (data.get("missing_ingredients") or [])]
-    parts = []
-    if data.get("is_partial"):
-        parts.append("is_partial=true")
-    if missing:
-        parts.append("missing_ingredients=" + ", ".join(missing))
-    if without_nutrition:
-        parts.append("no_usda_nutrition=" + ", ".join(without_nutrition))
-    if unmatched:
-        parts.append("unmatched=" + ", ".join(unmatched))
-    note = "; ".join(parts) if parts else "all ingredients matched with nutrition"
-    return f"[coverage: {note}; missing nutrition is excluded, not counted as zero]"
+    """Summarize what was recognized; identification only, no weight/nutrition accuracy."""
+    dish_count = sum(1 for _ in _iter_dishes(data))
+    ingredient_count = sum(1 for _ in _iter_ingredients(data))
+    return (
+        f"[coverage: {dish_count} dish(es), {ingredient_count} ingredient(s) recognized; "
+        f"identification only -- no weight, calorie, or macro accuracy is asserted]"
+    )
 
 
-@_guarded
-def get_assert_ingredients(output: Any, context: Any) -> dict[str, Any]:
-    """Ingredient identification: normalized-name precision/recall against Nutrition5k truth."""
-    data, variables, config = _prepare(output, context)
+def _identify(
+    data: dict[str, Any],
+    expected: list[str],
+    actual: list[str],
+    config: dict[str, Any],
+    label: str,
+) -> dict[str, Any]:
     min_precision = float(config.get("min_precision", DEFAULT_MIN_PRECISION))
     min_recall = float(config.get("min_recall", DEFAULT_MIN_RECALL))
 
-    expected = _expected_ingredients(variables)
-    actual = [str(ing.get("name", "")) for ing in _iter_ingredients(data)]
-    actual = [name for name in actual if name.strip()]
-
     if not expected:
-        return _fail("no expected ingredients in test vars (context.vars.ingredients)")
+        return _fail(f"no expected {label} in test vars")
 
     matched_expected: set[int] = set()
     matched_actual: set[int] = set()
-    for e_index, (expected_name, _) in enumerate(expected):
+    for e_index, expected_name in enumerate(expected):
         for a_index, actual_name in enumerate(actual):
             if a_index in matched_actual:
                 continue
@@ -172,96 +146,31 @@ def get_assert_ingredients(output: Any, context: Any) -> dict[str, Any]:
     score = 0.0 if recall + precision == 0 else (2 * precision * recall) / (precision + recall)
     passed = recall >= min_recall and precision >= min_precision
 
-    missing = [expected[i][0] for i in range(len(expected)) if i not in matched_expected]
+    missing = [expected[i] for i in range(len(expected)) if i not in matched_expected]
     extra = [actual[i] for i in range(len(actual)) if i not in matched_actual]
     reason = (
-        f"identification recall={recall:.2f} (>= {min_recall}), precision={precision:.2f} "
-        f"(>= {min_precision}); expected={[e[0] for e in expected]}; actual={actual}; "
-        f"missing={missing}; extra={extra}"
+        f"{label} recall={recall:.2f} (>= {min_recall}), precision={precision:.2f} "
+        f"(>= {min_precision}); expected={expected}; actual={actual}; "
+        f"missing={missing}; extra={extra} {_coverage_note(data)}"
     )
     return {"pass": passed, "score": round(score, 4), "reason": reason}
 
 
 @_guarded
-def get_assert_total_mass(output: Any, context: Any) -> dict[str, Any]:
-    """Total ingredient mass (sum of estimated weights) vs expected mass in grams."""
+def get_assert_dishes(output: Any, context: Any) -> dict[str, Any]:
+    """Dish identification: expected foods matched against the returned dish names."""
     data, variables, config = _prepare(output, context)
-    relative = float(config.get("relative_tolerance", DEFAULT_RELATIVE_TOLERANCE))
-    absolute = float(config.get("absolute_tolerance", 50.0))
-
-    actual_mass = sum(float(ing.get("estimated_weight_g", 0.0)) for ing in _iter_ingredients(data))
-    expected_mass = float(variables["expected_mass_g"])
-    deviation = actual_mass - expected_mass
-    relative_deviation = deviation / expected_mass if expected_mass else float("inf")
-    passed = _within_tolerance(actual_mass, expected_mass, relative, absolute)
-
-    score = 0.0 if expected_mass == 0 else max(0.0, min(1.0, 1 - abs(relative_deviation)))
-    reason = (
-        f"total mass actual={_fmt(actual_mass)}g expected={_fmt(expected_mass)}g "
-        f"deviation={_fmt(deviation)}g relative={relative_deviation:.2%} "
-        f"(tolerance rel<= {relative:.0%} or abs<= {_fmt(absolute)}g) "
-        f"{_coverage_note(data)}"
-    )
-    return {"pass": passed, "score": round(score, 4), "reason": reason}
+    expected = _expected_names(variables, "expected_dishes")
+    actual = [str(dish.get("name", "")) for dish in _iter_dishes(data)]
+    actual = [name for name in actual if name.strip()]
+    return _identify(data, expected, actual, config, "dish identification")
 
 
 @_guarded
-def get_assert_calories(output: Any, context: Any) -> dict[str, Any]:
-    """Total calories vs expected, using USDA-derived totals (missing nutrition excluded)."""
+def get_assert_ingredients(output: Any, context: Any) -> dict[str, Any]:
+    """Ingredient identification/completeness: expected ingredients vs returned ingredient names."""
     data, variables, config = _prepare(output, context)
-    relative = float(config.get("relative_tolerance", 0.35))
-    absolute = float(config.get("absolute_tolerance", DEFAULT_ABSOLUTE_TOLERANCE))
-
-    actual = _nutrition(data)["calories"]
-    expected = float(variables["expected_calories"])
-    deviation = actual - expected
-    relative_deviation = deviation / expected if expected else float("inf")
-    passed = _within_tolerance(actual, expected, relative, absolute)
-
-    score = 0.0 if expected == 0 else max(0.0, min(1.0, 1 - abs(relative_deviation)))
-    reason = (
-        f"calories actual={_fmt(actual)}kcal expected={_fmt(expected)}kcal "
-        f"deviation={_fmt(deviation)}kcal relative={relative_deviation:.2%} "
-        f"(tolerance rel<= {relative:.0%} or abs<= {_fmt(absolute)}kcal) "
-        f"{_coverage_note(data)}"
-    )
-    return {"pass": passed, "score": round(score, 4), "reason": reason}
-
-
-@_guarded
-def get_assert_macros(output: Any, context: Any) -> dict[str, Any]:
-    """Protein/carbs/fat vs expected; each macro compared with its own tolerance."""
-    data, variables, config = _prepare(output, context)
-    relative = float(config.get("relative_tolerance", 0.35))
-    absolute = float(config.get("absolute_tolerance", 5.0))
-
-    actual = _nutrition(data)
-    expected = {
-        "protein_g": float(variables["expected_protein_g"]),
-        "carbs_g": float(variables["expected_carbs_g"]),
-        "fat_g": float(variables["expected_fat_g"]),
-    }
-
-    details = []
-    within = 0
-    for key, expected_value in expected.items():
-        actual_value = actual[key]
-        deviation = actual_value - expected_value
-        relative_deviation = deviation / expected_value if expected_value else float("inf")
-        ok = _within_tolerance(actual_value, expected_value, relative, absolute)
-        within += 1 if ok else 0
-        details.append(
-            f"{key} actual={_fmt(actual_value)} expected={_fmt(expected_value)} "
-            f"deviation={_fmt(deviation)} relative={relative_deviation:.2%} "
-            f"[{'within' if ok else 'OUT'}]"
-        )
-
-    passed = within == len(expected)
-    score = within / len(expected)
-    reason = (
-        f"macros within tolerance: {within}/{len(expected)} "
-        f"(tolerance rel<= {relative:.0%} or abs<= {_fmt(absolute)}g); "
-        + "; ".join(details)
-        + f" {_coverage_note(data)}"
-    )
-    return {"pass": passed, "score": round(score, 4), "reason": reason}
+    expected = _expected_names(variables, "expected_ingredients")
+    actual = [str(ing.get("name", "")) for ing in _iter_ingredients(data)]
+    actual = [name for name in actual if name.strip()]
+    return _identify(data, expected, actual, config, "ingredient identification")

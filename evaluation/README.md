@@ -1,19 +1,27 @@
 # NutriLens AI — Promptfoo evaluation
 
-Minimal [Promptfoo](https://promptfoo.dev) setup that exercises the backend's
-`POST /api/v1/analyze` endpoint end to end and asserts the response shape.
+Promptfoo setup that exercises the backend's `POST /api/v1/analyze` endpoint over the five
+Nutrition5k samples in `dataset/` and asserts the response shape plus dish/ingredient
+identification.
+
+This evaluation covers the **image analysis** only. Exact weight, calorie, and macro accuracy is
+**not** enforced — the vision agent's weights and nutrition are estimates. Deterministic USDA
+matching and nutrition-scaling tests live with the backend unit tests (`backend/tests`) and are
+kept separate from this image evaluation.
 
 ## Files
 
-- `promptfooconfig.yaml` — provider, one test case (`frontend/food-images/4.jpg`), and assertions.
+- `promptfooconfig.yaml` — provider, the five test cases, and the shared assertions.
 - `providers/nutrilens.py` — Python provider implementing `call_api(prompt, options, context)`.
-
-The image is **reused in place** (`../frontend/food-images/4.jpg`), not copied.
+- `assertions/nutrition5k.py` — custom dish/ingredient identification assertions.
+- `dataset/metadata.csv` — Nutrition5k metadata: image id, filename, source, expected dishes,
+  expected ingredients, and notes.
+- `dataset/images/` — the Nutrition5k sample images.
 
 ## Prerequisites
 
-Start the backend (it needs `GOOGLE_API_KEY` and `USDA_API_KEY` in `backend/.env` for real
-analysis — see the repository root `README.md`):
+Start the backend (it needs `GOOGLE_API_KEY` in `backend/.env` for real analysis — see the
+repository root `README.md`):
 
 ```bash
 cd backend
@@ -36,8 +44,9 @@ From the `evaluation/` directory (uses the local pinned promptfoo):
 
 ```bash
 cd evaluation
+npx promptfoo validate config          # validate the config without running
 npx promptfoo eval
-npx promptfoo view          # optional: inspect results in the browser
+npx promptfoo view                     # optional: inspect results in the browser
 ```
 
 Point at a different backend with the environment variable (default `http://localhost:8000`):
@@ -45,6 +54,22 @@ Point at a different backend with the environment variable (default `http://loca
 ```bash
 NUTRILENS_API_URL=http://127.0.0.1:8000 npx promptfoo eval
 ```
+
+## Dataset metadata
+
+`dataset/metadata.csv` has one row per sample with these columns:
+
+| Column                 | Meaning                                                       |
+| ---------------------- | ------------------------------------------------------------- |
+| `image_id`             | Nutrition5k image id (e.g. `dish_1557861837`)                 |
+| `filename`             | Image file name under `dataset/images/`                       |
+| `source`               | Dataset the sample comes from (`Nutrition5k`)                 |
+| `expected_dishes`      | Foods expected to be identified as dishes (`;`-separated)     |
+| `expected_ingredients` | Ingredients expected to be identified (`;`-separated)         |
+| `notes`                | Free-form context about the plate/grouping                    |
+
+The same values are mirrored in the `tests:` vars of `promptfooconfig.yaml` so each sample is
+self-contained when run.
 
 ## How the provider works
 
@@ -60,12 +85,20 @@ fails the assertions.
 
 ## Assertions
 
-1. `is-json` — the output is valid JSON.
-2. `has-dish-and-ingredient` — at least one dish and at least one ingredient.
-3. `nutrition-fields-non-negative` — `calories`, `protein_g`, `carbs_g`, `fat_g` exist and are
-   `>= 0` for the overall nutrition and every dish.
-4. `valid-match-status` — every ingredient's `match_status` is `matched`, `unmatched`, or
-   `ambiguous`.
+1. `valid-json` — the output is valid JSON.
+2. `valid-response-schema` — `filename`/`content_type` are strings, `dishes` is an array, and each
+   dish/ingredient carries `name`, `estimated_weight_g`, and in-range confidences.
+3. `food-image-accepted` — a food photo is accepted (no error/rejection) and yields at least one
+   dish.
+4. `gemini-estimates-valid` — the agent's estimates are valid **when provided**: every
+   `estimated_weight_g` is positive and any `nutrition_per_100g` uses non-negative values.
+5. `dish-identification` — `expected_dishes` matched against the returned dish names
+   (precision/recall; recall-focused, since splitting or grouping a plate is allowed).
+6. `ingredient-identification` — `expected_ingredients` matched against the returned ingredient
+   names (precision/recall).
 
-> Note: `4.jpg` is expected to be a real food photo, so a live run should return HTTP `200`. A
-> non-food image would return HTTP `422` (rejection), which this minimal case does not cover yet.
+> Note: `POST /api/v1/analyze` returns the vision agent's complete initial analysis (dishes,
+> ingredients, weights, and its own nutrition estimates) and does not compute totals; USDA
+> matching and calorie/macro totals happen in the client, so weight/calorie/macro accuracy is not
+> asserted here. The five sampled photos are expected to be real food images, so a live run
+> should return HTTP `200`; a non-food image would return HTTP `422` (rejection).

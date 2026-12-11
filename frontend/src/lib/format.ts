@@ -22,10 +22,10 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function identificationConfidence(ingredient: AnalyzedIngredient): number {
+export function identificationConfidence(ingredient: AnalyzedIngredient): number | undefined {
   return ingredient.identification_confidence ?? ingredient.confidence;
 }
 
-export function portionConfidence(ingredient: AnalyzedIngredient): number {
+export function portionConfidence(ingredient: AnalyzedIngredient): number | undefined {
   return ingredient.portion_confidence ?? ingredient.confidence;
 }

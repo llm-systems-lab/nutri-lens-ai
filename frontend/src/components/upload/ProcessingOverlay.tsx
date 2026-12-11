@@ -7,7 +7,11 @@ const PULSE = "nutrilens-pulse 2.4s ease-in-out infinite";
 const SPARK_PULSE = "nutrilens-pulse 1.8s ease-in-out infinite";
 
 /** Translucent processing overlay shown over the photo while the analysis runs. */
-export function ProcessingOverlay({ label = "Analyzing your photo…" }: { label?: string }) {
+export function ProcessingOverlay({
+  label = "Analyzing and matching your photo…",
+}: {
+  label?: string;
+}) {
   return (
     <Flex
       position="absolute"

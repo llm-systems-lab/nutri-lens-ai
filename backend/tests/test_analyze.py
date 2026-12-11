@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.dependencies import get_analyzer
 from app.main import app
-from app.schemas import AnalysisResult, NutritionValues
+from app.schemas import AnalysisResult
 from app.services.errors import AgentError, NotFoodImageError
 
 client = TestClient(app)
@@ -21,7 +21,6 @@ class StubAnalyzer:
             filename=filename,
             content_type=content_type,
             dishes=[],
-            nutrition=NutritionValues(calories=0.0, protein_g=0.0, carbs_g=0.0, fat_g=0.0),
         )
 
 
@@ -58,7 +57,6 @@ def test_analyze_jpeg_returns_result() -> None:
     assert body["filename"] == "meal.jpg"
     assert body["content_type"] == "image/jpeg"
     assert body["dishes"] == []
-    assert body["nutrition"]["calories"] == 0.0
 
 
 def test_analyze_accepts_png_and_webp() -> None:

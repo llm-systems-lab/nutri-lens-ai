@@ -156,12 +156,9 @@ CONFLICTING_STATE_VALUE = -1.0
 MATCH_FORM_VALUE = 1.0
 CONFLICTING_FORM_VALUE = -1.0
 
-# Acceptance thresholds (configurable via Settings): a candidate must reach MIN_MATCH_SCORE to
-# be auto-selected, and must lead the runner-up by at least AMBIGUOUS_MARGIN. When the top two
-# qualifying candidates are closer than the margin, the match is left ambiguous; when none
-# qualifies, it is unmatched.
+# Acceptance threshold (configurable via Settings): a candidate must reach MIN_MATCH_SCORE to
+# be selected for an ingredient; when none qualifies, the ingredient is left unmatched.
 MIN_MATCH_SCORE = 1.5
-AMBIGUOUS_MARGIN = 0.25
 CANDIDATE_LIMIT = 5
 MAX_QUERY_ATTEMPTS = 5
 

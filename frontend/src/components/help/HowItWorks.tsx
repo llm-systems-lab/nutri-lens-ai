@@ -10,13 +10,13 @@ const STEPS = [
   },
   {
     icon: SparkIcon,
-    title: "The AI identifies it",
-    body: "A vision model names the dishes, ingredients, and preparation states.",
+    title: "The AI analyzes it",
+    body: "A vision model suggests the dishes, ingredients, preparation states, weights, and rough nutrition. Treat every value as an estimate you can correct.",
   },
   {
     icon: CheckIcon,
-    title: "USDA-matched macros",
-    body: "Each ingredient is matched to USDA data and tallied deterministically in Python.",
+    title: "Review, match & total up",
+    body: "Add, rename, or remove ingredients to look them up in USDA FoodData Central; enter values manually when there's no match. Macros are tallied deterministically.",
   },
 ];
 

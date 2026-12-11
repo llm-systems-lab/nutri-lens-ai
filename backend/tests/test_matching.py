@@ -137,7 +137,7 @@ def test_match_dried_cranberries_uses_fallback_query() -> None:
     assert client.queries[-1][0] == "dried cranberries"
 
 
-def test_match_ambiguous_when_candidates_are_close() -> None:
+def test_match_picks_best_when_candidates_are_close() -> None:
     client = FakeClient(
         {
             "olive oil": [
@@ -148,8 +148,9 @@ def test_match_ambiguous_when_candidates_are_close() -> None:
     )
     decision = FoodMatcher(client).match("olive oil", FoodState.UNKNOWN)
 
-    assert decision.status is MatchStatus.AMBIGUOUS
-    assert decision.match is None
+    assert decision.status is MatchStatus.MATCHED
+    assert decision.match is not None
+    assert decision.match.fdc_id in {10, 11}
 
 
 def test_match_unmatched_when_no_candidate_is_similar_enough() -> None:
@@ -164,7 +165,18 @@ def test_match_unmatched_when_there_are_no_candidates() -> None:
     decision = FoodMatcher(FakeClient({})).match("quinoa", FoodState.UNKNOWN)
 
     assert decision.status is MatchStatus.UNMATCHED
-    assert decision.candidates == []
+
+
+def test_match_unmatched_when_best_candidate_has_no_nutrition() -> None:
+    # The identity is a good match, but USDA has no complete nutrition, so it is left to manual
+    # entry rather than reported as a match with invented or zero values.
+    incomplete = FoodMatch(fdc_id=42, description="Mystery, cooked", data_type="Foundation")
+    client = FakeClient({"mystery": [incomplete]})
+
+    decision = FoodMatcher(client).match("mystery", FoodState.COOKED)
+
+    assert decision.status is MatchStatus.UNMATCHED
+    assert decision.match is None
 
 
 def test_match_memoizes_repeated_lookups() -> None:
@@ -246,11 +258,12 @@ def test_match_tomato_sauce_unmatched_without_relevant_candidate() -> None:
     client = FakeClient(
         {"tomato sauce": [_food(900, "Beans, baked, canned, with pork and tomato sauce")]}
     )
-    decision = FoodMatcher(client).match("tomato sauce", FoodState.UNKNOWN)
+    matcher = FoodMatcher(client)
+    decision = matcher.match("tomato sauce", FoodState.UNKNOWN)
 
     assert decision.status is MatchStatus.UNMATCHED
     assert decision.match is None
-    assert [candidate.fdc_id for candidate in decision.candidates] == [900]
+    assert [match.fdc_id for match in matcher.retrieve("tomato sauce", FoodState.UNKNOWN)] == [900]
 
 
 def test_match_beef_ragu_unmatched_without_ragu_candidate() -> None:
@@ -308,28 +321,6 @@ def test_matching_logs_below_threshold_rejection(caplog: pytest.LogCaptureFixtur
     assert breakdown["head_match"] == 1.0
     assert breakdown["unrelated_food_terms"] == ["bean", "pork"]
     assert breakdown["unrelated_food_penalty"] > 0.0
-
-
-def test_matching_logs_insufficient_margin(caplog: pytest.LogCaptureFixture) -> None:
-    caplog.set_level(logging.DEBUG, logger="app.services.matching")
-    client = FakeClient(
-        {
-            "olive oil": [
-                _food(10, "Oil, olive, salad or cooking"),
-                _food(11, "Oil, olive, extra virgin"),
-            ]
-        }
-    )
-
-    decision = FoodMatcher(client).match("olive oil", FoodState.UNKNOWN)
-
-    assert decision.status is MatchStatus.AMBIGUOUS
-    record = _log_records(caplog)[-1]
-    assert record["status"] == "ambiguous"
-    assert record["reason"] == "insufficient_margin"
-    assert record["margin"] is not None
-    assert record["ambiguous_margin"] == 0.25
-    assert len(record["top_candidates"]) == 2
 
 
 def test_matching_logs_matched_decision(caplog: pytest.LogCaptureFixture) -> None:
@@ -401,7 +392,7 @@ def test_match_grated_parmesan_uses_form_signal() -> None:
     assert decision.match.fdc_id == 2
 
 
-def test_match_plain_parmesan_stays_ambiguous_between_forms() -> None:
+def test_match_plain_parmesan_picks_a_form() -> None:
     client = FakeClient(
         {
             "parmesan": [
@@ -413,8 +404,9 @@ def test_match_plain_parmesan_stays_ambiguous_between_forms() -> None:
 
     decision = FoodMatcher(client).match("parmesan", FoodState.UNKNOWN)
 
-    assert decision.status is MatchStatus.AMBIGUOUS
-    assert decision.match is None
+    assert decision.status is MatchStatus.MATCHED
+    assert decision.match is not None
+    assert decision.match.fdc_id in {2, 3}
 
 
 def test_match_cooked_pasta_prefers_cooked_over_dry() -> None:
@@ -443,13 +435,14 @@ def test_match_cooked_pasta_uses_state_alternatives_and_dedupes() -> None:
         }
     )
 
-    decision = FoodMatcher(client).match("pasta", FoodState.COOKED)
+    matcher = FoodMatcher(client)
+    decision = matcher.match("pasta", FoodState.COOKED)
 
     assert decision.status is MatchStatus.MATCHED
     assert decision.match is not None
     assert decision.match.fdc_id == 2
     # FDC 2 came back from two alternatives but appears once in the merged pool.
-    assert sorted(candidate.fdc_id for candidate in decision.candidates) == [1, 2]
+    assert sorted(match.fdc_id for match in matcher.retrieve("pasta", FoodState.COOKED)) == [1, 2]
 
 
 def test_match_cooked_beef_uses_state_alternatives() -> None:
@@ -484,7 +477,7 @@ def test_match_tomato_sauce_uses_reversed_alternative() -> None:
     assert decision.match.fdc_id == 2
 
 
-def test_match_parmesan_dedupes_shared_candidates_and_stays_ambiguous() -> None:
+def test_match_parmesan_dedupes_shared_candidates() -> None:
     client = FakeClient(
         {
             "parmesan": [
@@ -495,7 +488,9 @@ def test_match_parmesan_dedupes_shared_candidates_and_stays_ambiguous() -> None:
         }
     )
 
-    decision = FoodMatcher(client).match("parmesan", FoodState.UNKNOWN)
+    matcher = FoodMatcher(client)
+    decision = matcher.match("parmesan", FoodState.UNKNOWN)
 
-    assert decision.status is MatchStatus.AMBIGUOUS
-    assert sorted(candidate.fdc_id for candidate in decision.candidates) == [2, 3]
+    assert decision.status is MatchStatus.MATCHED
+    pool = matcher.retrieve("parmesan", FoodState.UNKNOWN)
+    assert sorted(match.fdc_id for match in pool) == [2, 3]

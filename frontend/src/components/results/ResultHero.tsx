@@ -1,6 +1,7 @@
 import { Box, Flex, Heading, Image, Text, VStack } from "@chakra-ui/react";
 
 import type { AnalysisResult } from "../../api";
+import { zeroNutrition } from "../../lib/recalculate";
 import { MacroDonut } from "./MacroDonut";
 import { MacroLegend } from "./MacroLegend";
 import { MissingIngredientsBanner } from "./MissingIngredientsBanner";
@@ -16,6 +17,7 @@ export function ResultHero({
   const missing = result.missing_ingredients ?? [];
   const partial = result.is_partial ?? missing.length > 0;
   const dishCount = result.dishes.length;
+  const nutrition = result.nutrition ?? zeroNutrition();
 
   return (
     <Box
@@ -62,8 +64,8 @@ export function ResultHero({
           </Flex>
 
           <Flex gap={{ base: 5, md: 7 }} align="center" flexWrap="wrap">
-            <MacroDonut nutrition={result.nutrition} />
-            <MacroLegend nutrition={result.nutrition} />
+            <MacroDonut nutrition={nutrition} />
+            <MacroLegend nutrition={nutrition} />
           </Flex>
 
           {partial && <MissingIngredientsBanner ingredients={missing} />}

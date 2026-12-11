@@ -21,8 +21,8 @@ export function Hero() {
         See the nutrition in every plate.
       </Heading>
       <Text color="app.muted" fontSize={{ base: "md", md: "lg" }} maxW="52ch">
-        Upload a food photo and NutriLens identifies the dish, matches each ingredient to USDA
-        data, and breaks down the macros.
+        Upload a food photo and NutriLens estimates the dish, ingredients, and nutrition — then
+        lets you review, refine, and match each ingredient to USDA data.
       </Text>
     </VStack>
   );

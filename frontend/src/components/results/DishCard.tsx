@@ -1,6 +1,7 @@
-import { Box, Flex, Heading, HStack, Text, VStack } from "@chakra-ui/react";
+import { Box, Button, Flex, Heading, HStack, Text, VStack } from "@chakra-ui/react";
 
-import type { AnalyzedDish } from "../../api";
+import type { AnalyzedDish, NutritionValues } from "../../api";
+import { PlusIcon } from "../icons";
 import { IngredientRow } from "./IngredientRow";
 import { MacroStrip } from "./MacroStrip";
 import { PartialBadge } from "./PartialBadge";
@@ -8,19 +9,36 @@ import { PartialBadge } from "./PartialBadge";
 type DishCardProps = {
   dish: AnalyzedDish;
   dishIndex: number;
+  pending: Record<string, boolean>;
   onWeightChange: (dishIndex: number, ingredientIndex: number, weightG: number) => void;
+  onRename: (dishIndex: number, ingredientIndex: number, name: string) => void;
   onRemoveIngredient: (dishIndex: number, ingredientIndex: number) => void;
+  onAddIngredient: (dishIndex: number) => void;
+  onRetryLookup: (dishIndex: number, ingredientIndex: number) => void;
+  onSetManualNutrition: (
+    dishIndex: number,
+    ingredientIndex: number,
+    values: NutritionValues,
+  ) => void;
+  onClearNutrition: (dishIndex: number, ingredientIndex: number) => void;
 };
 
 export function DishCard({
   dish,
   dishIndex,
+  pending,
   onWeightChange,
+  onRename,
   onRemoveIngredient,
+  onAddIngredient,
+  onRetryLookup,
+  onSetManualNutrition,
+  onClearNutrition,
 }: DishCardProps) {
   const missing = dish.missing_ingredients ?? [];
   const partial = dish.is_partial ?? missing.length > 0;
   const ingredientCount = dish.ingredients.length;
+  const nutrition = dish.nutrition ?? { calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0 };
 
   return (
     <Box
@@ -46,7 +64,7 @@ export function DishCard({
         </VStack>
         <VStack align="flex-end" spacing={0} flexShrink={0}>
           <Text fontSize="2xl" fontWeight={750} letterSpacing="-0.03em" lineHeight={1}>
-            {Math.round(dish.nutrition.calories)}
+            {Math.round(nutrition.calories)}
           </Text>
           <Text fontSize="2xs" color="app.muted" fontWeight={600} letterSpacing="0.06em">
             KCAL
@@ -54,7 +72,7 @@ export function DishCard({
         </VStack>
       </Flex>
 
-      <MacroStrip nutrition={dish.nutrition} />
+      <MacroStrip nutrition={nutrition} />
 
       <Box mt={5}>
         {ingredientCount === 0 ? (
@@ -67,21 +85,39 @@ export function DishCard({
             color="app.muted"
             fontSize="sm"
           >
-            All ingredients removed.
+            No ingredients yet — add one below.
           </Flex>
         ) : (
           dish.ingredients.map((ingredient, ingredientIndex) => (
             <IngredientRow
-              key={`${ingredient.name}-${ingredient.matched_fdc_id ?? "x"}-${ingredientIndex}`}
+              key={ingredient.id ?? `${ingredient.name}-${ingredientIndex}`}
               ingredient={ingredient}
-              onChangeWeight={(weightG) =>
-                onWeightChange(dishIndex, ingredientIndex, weightG)
-              }
+              lookupLoading={pending[`${dishIndex}:${ingredientIndex}`] === true}
+              onChangeWeight={(weightG) => onWeightChange(dishIndex, ingredientIndex, weightG)}
+              onRename={(name) => onRename(dishIndex, ingredientIndex, name)}
               onRemove={() => onRemoveIngredient(dishIndex, ingredientIndex)}
+              onRetryLookup={() => onRetryLookup(dishIndex, ingredientIndex)}
+              onSetManualNutrition={(values) =>
+                onSetManualNutrition(dishIndex, ingredientIndex, values)
+              }
+              onClearNutrition={() => onClearNutrition(dishIndex, ingredientIndex)}
             />
           ))
         )}
       </Box>
+
+      <Button
+        mt={4}
+        size="sm"
+        variant="ghost"
+        leftIcon={<PlusIcon boxSize={4} />}
+        alignSelf="flex-start"
+        color="brand.softText"
+        _hover={{ bg: "brand.soft" }}
+        onClick={() => onAddIngredient(dishIndex)}
+      >
+        Add ingredient
+      </Button>
     </Box>
   );
 }

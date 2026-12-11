@@ -12,7 +12,3 @@ class NotFoodImageError(AnalysisError):
 
 class USDAApiError(AnalysisError):
     """The USDA FoodData Central API could not be reached or returned an error."""
-
-
-class SelectionError(AnalysisError):
-    """The LLM candidate-selection stage failed or returned unusable output."""

@@ -1,4 +1,14 @@
-# Minimal NutriLens AI evaluation over the 5 Nutrition5k samples in dataset/.
+# NutriLens AI -- Promptfoo image evaluation over the 5 Nutrition5k samples in dataset/.
+#
+# Scope: the image analysis returned by POST /api/v1/analyze. Assertions cover valid JSON and
+# response schema, food-image acceptance, dish identification, ingredient identification/
+# completeness, and the validity of the vision agent's weight/nutrition estimates when provided.
+# Exact weight, calorie, and macro accuracy is intentionally NOT enforced -- those values are
+# estimates. Deterministic USDA matching and nutrition-scaling tests live in backend/tests and are
+# kept separate from this image evaluation.
+#
+# Dataset metadata (image id, filename, source, expected dishes/ingredients, notes) is listed in
+# dataset/metadata.csv; the test vars below mirror it.
 #
 # Prerequisites:
 #   1. Start the backend (see README.md in this folder):
@@ -9,15 +19,15 @@
 #   promptfoo eval
 #   promptfoo view
 #
-# Samples run one at a time (maxConcurrency: 1) so the vision/USDA backend is not hammered.
+# Samples run one at a time (maxConcurrency: 1) so the vision backend is not hammered.
 
-description: NutriLens AI — /api/v1/analyze evaluation over 5 Nutrition5k samples
+description: NutriLens AI -- image analysis evaluation over 5 Nutrition5k samples
 
 # Run samples sequentially.
 maxConcurrency: 1
 
 prompts:
-  - "Analyze the food photo at {{image}}."
+  - "Analyze the attached food photo."
 
 providers:
   - id: file://providers/nutrilens.py
@@ -29,38 +39,61 @@ defaultTest:
     - type: is-json
       metric: valid-json
 
+    # Response schema: filename/content_type strings, a dishes array, and each dish/ingredient
+    # carrying its required fields with typed confidences.
     - type: javascript
-      metric: has-dish-and-ingredient
+      metric: valid-response-schema
       value: |-
         const data = JSON.parse(output);
-        if (!Array.isArray(data.dishes) || data.dishes.length < 1) return false;
-        const ingredientCount = data.dishes.reduce(
-          (total, dish) => total + ((dish.ingredients || []).length),
-          0,
-        );
-        return ingredientCount >= 1;
+        if (typeof data.filename !== "string" || typeof data.content_type !== "string") return false;
+        if (!Array.isArray(data.dishes)) return false;
+        return data.dishes.every((dish) => {
+          if (typeof dish.name !== "string" || !Array.isArray(dish.ingredients)) return false;
+          return dish.ingredients.every((ingredient) => {
+            if (typeof ingredient.name !== "string") return false;
+            if (typeof ingredient.estimated_weight_g !== "number") return false;
+            return [ingredient.identification_confidence, ingredient.portion_confidence].every(
+              (confidence) =>
+                typeof confidence === "number" && confidence >= 0 && confidence <= 1,
+            );
+          });
+        });
 
+    # Food-image validation: a food photo is accepted (no error/rejection) and yields dishes.
     - type: javascript
-      metric: nutrition-fields-non-negative
+      metric: food-image-accepted
       value: |-
         const data = JSON.parse(output);
-        const keys = ["calories", "protein_g", "carbs_g", "fat_g"];
-        const valid = (nutrition) =>
-          nutrition != null &&
-          keys.every((key) => typeof nutrition[key] === "number" && nutrition[key] >= 0);
-        if (!valid(data.nutrition)) return false;
-        return (data.dishes || []).every((dish) => valid(dish.nutrition));
+        if (data.error) return false;
+        return Array.isArray(data.dishes) && data.dishes.length >= 1;
 
+    # The agent's weight and nutrition estimates are valid when provided: weights are positive and
+    # any nutrition_per_100g uses non-negative values. Presence is not required.
     - type: javascript
-      metric: valid-match-status
+      metric: gemini-estimates-valid
       value: |-
         const data = JSON.parse(output);
-        const allowed = ["matched", "unmatched", "ambiguous"];
-        return (data.dishes || []).every((dish) =>
-          (dish.ingredients || []).every((ingredient) => allowed.includes(ingredient.match_status)),
-        );
+        const ingredients = (data.dishes || []).flatMap((dish) => dish.ingredients || []);
+        return ingredients.every((ingredient) => {
+          if (typeof ingredient.estimated_weight_g !== "number" || ingredient.estimated_weight_g <= 0) {
+            return false;
+          }
+          const nutrition = ingredient.nutrition_per_100g;
+          if (nutrition == null) return true;
+          return ["calories", "protein_g", "carbs_g", "fat_g"].every(
+            (key) => typeof nutrition[key] === "number" && nutrition[key] >= 0,
+          );
+        });
 
-    # Nutrition5k comparisons. Expected values come from each test's vars; tolerances from config.
+    # Dish identification: expected foods (vars.expected_dishes) vs the returned dish names.
+    - type: python
+      metric: dish-identification
+      value: file://assertions/nutrition5k.py:get_assert_dishes
+      config:
+        min_precision: 0
+        min_recall: 0.5
+
+    # Ingredient identification/completeness (vars.expected_ingredients) vs ingredient names.
     - type: python
       metric: ingredient-identification
       value: file://assertions/nutrition5k.py:get_assert_ingredients
@@ -68,80 +101,55 @@ defaultTest:
         min_precision: 0.5
         min_recall: 0.5
 
-    - type: python
-      metric: total-mass
-      value: file://assertions/nutrition5k.py:get_assert_total_mass
-      config:
-        relative_tolerance: 0.30
-        absolute_tolerance: 30.0
-
-    - type: python
-      metric: calories
-      value: file://assertions/nutrition5k.py:get_assert_calories
-      config:
-        relative_tolerance: 0.35
-        absolute_tolerance: 25.0
-
-    - type: python
-      metric: macros
-      value: file://assertions/nutrition5k.py:get_assert_macros
-      config:
-        relative_tolerance: 0.35
-        absolute_tolerance: 5.0
-
 tests:
   # Paths are resolved relative to the evaluation/ directory by the provider.
-  - description: dish_1565035802 (onion, tomato, cauliflower, peppers)
+  # Values mirror dataset/metadata.csv.
+  - description: dish_1565035802 (mixed vegetable plate)
     vars:
       image: dataset/images/dish_1565035802.jpg
-      dish_id: dish_1565035802
-      expected_calories: 69.200005
-      expected_mass_g: 250.000000
-      expected_fat_g: 0.571000
-      expected_carbs_g: 14.785000
-      expected_protein_g: 3.714000
-      ingredients: "onions:39.000000;cherry tomatoes:65.000000;cauliflower:110.000000;bell peppers:36.000000"
+      image_id: dish_1565035802
+      filename: dish_1565035802.jpg
+      source: Nutrition5k
+      expected_dishes: "onion;tomato;cauliflower;bell pepper"
+      expected_ingredients: "onions;cherry tomatoes;cauliflower;bell peppers"
+      notes: "Mixed vegetable plate; components may be grouped as one dish or listed separately"
 
-  - description: dish_1562774475 (sausage, roasted potatoes)
+  - description: dish_1562774475 (sausage and roasted potatoes)
     vars:
       image: dataset/images/dish_1562774475.jpg
-      dish_id: dish_1562774475
-      expected_calories: 320.963989
-      expected_mass_g: 128.000000
-      expected_fat_g: 22.848999
-      expected_carbs_g: 13.518001
-      expected_protein_g: 14.556001
-      ingredients: "sausage:69.000000;roasted potatoes:59.000000"
+      image_id: dish_1562774475
+      filename: dish_1562774475.jpg
+      source: Nutrition5k
+      expected_dishes: "sausage;roasted potato"
+      expected_ingredients: "sausage;roasted potatoes"
+      notes: "Two components plated together"
 
-  - description: dish_1563555543 (scrambled eggs, pineapple)
+  - description: dish_1563555543 (scrambled eggs and pineapple)
     vars:
       image: dataset/images/dish_1563555543.jpg
-      dish_id: dish_1563555543
-      expected_calories: 268.380005
-      expected_mass_g: 280.000000
-      expected_fat_g: 14.559000
-      expected_carbs_g: 21.466000
-      expected_protein_g: 13.845000
-      ingredients: "scrambled eggs:131.000000;pineapple:149.000000"
+      image_id: dish_1563555543
+      filename: dish_1563555543.jpg
+      source: Nutrition5k
+      expected_dishes: "scrambled eggs;pineapple"
+      expected_ingredients: "scrambled eggs;pineapple"
+      notes: "Breakfast plate with two separate foods"
 
   - description: dish_1566328805 (tomato, pizza, chicken, pineapple)
     vars:
       image: dataset/images/dish_1566328805.jpg
-      dish_id: dish_1566328805
-      expected_calories: 927.809998
-      expected_mass_g: 488.000000
-      expected_fat_g: 28.737000
-      expected_carbs_g: 85.054001
-      expected_protein_g: 77.984001
-      ingredients: "cherry tomatoes:36.000000;pizza:233.000000;chicken:167.000000;pineapple:52.000000"
+      image_id: dish_1566328805
+      filename: dish_1566328805.jpg
+      source: Nutrition5k
+      expected_dishes: "cherry tomatoes;pizza;chicken;pineapple"
+      expected_ingredients: "cherry tomatoes;pizza;chicken;pineapple"
+      notes: "Four foods; pizza is a composite dish"
 
   - description: dish_1557861837 (eggplant, caesar salad, fish)
     vars:
       image: dataset/images/dish_1557861837.jpg
-      dish_id: dish_1557861837
-      expected_calories: 61.883999
-      expected_mass_g: 123.000000
-      expected_fat_g: 5.827000
-      expected_carbs_g: 4.460000
-      expected_protein_g: 8.698000
-      ingredients: "eggplant:53.000000;caesar salad:31.000000;fish:39.000000"
+      image_id: dish_1557861837
+      filename: dish_1557861837.jpg
+      source: Nutrition5k
+      expected_dishes: "eggplant;caesar salad;fish"
+      expected_ingredients: "eggplant;caesar salad;fish"
+      notes: "Caesar salad is a composite dish; eggplant and fish are separate"

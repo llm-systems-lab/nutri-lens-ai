@@ -23,17 +23,54 @@ export type HistoryEntry = {
   image: string | null;
 };
 
-function isEntry(value: unknown): value is HistoryEntry {
-  if (typeof value !== "object" || value === null) return false;
-  const candidate = value as Partial<HistoryEntry>;
-  return (
-    typeof candidate.id === "string" &&
-    typeof candidate.createdAt === "number" &&
-    typeof candidate.original === "object" &&
-    candidate.original !== null &&
-    typeof candidate.current === "object" &&
-    candidate.current !== null
-  );
+/** Loose check for a stored analysis payload (mirrors the session-storage guard). */
+function asResult(value: unknown): AnalysisResult | null {
+  if (typeof value !== "object" || value === null) return null;
+  const candidate = value as Partial<AnalysisResult>;
+  if (typeof candidate.filename !== "string" || !Array.isArray(candidate.dishes)) return null;
+  return candidate as AnalysisResult;
+}
+
+/** Coerce a stored timestamp (ms number, ISO string, or Date) into a millisecond number. */
+function toTimestamp(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isNaN(ms) ? null : ms;
+  }
+  if (typeof value === "string") {
+    const ms = Date.parse(value);
+    return Number.isNaN(ms) ? null : ms;
+  }
+  return null;
+}
+
+/**
+ * Normalize a stored record into a `HistoryEntry`.
+ *
+ * Records written by earlier builds could store a single analysis payload (`result`,
+ * `analysis`, or `data`) instead of the `original`/`current` pair, or a string/Date timestamp.
+ * They are still valid history, so they are upgraded on read instead of being dropped. Returns
+ * null only when the record has no usable id or analysis payload.
+ */
+export function normalizeEntry(value: unknown): HistoryEntry | null {
+  if (typeof value !== "object" || value === null) return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.id !== "string" || raw.id.length === 0) return null;
+
+  const legacy = asResult(raw.result) ?? asResult(raw.analysis) ?? asResult(raw.data);
+  const original = asResult(raw.original) ?? asResult(raw.current) ?? legacy;
+  if (original === null) return null;
+
+  const createdAt = toTimestamp(raw.createdAt) ?? 0;
+  return {
+    id: raw.id,
+    createdAt,
+    updatedAt: toTimestamp(raw.updatedAt) ?? createdAt,
+    original,
+    current: asResult(raw.current) ?? legacy ?? original,
+    image: typeof raw.image === "string" ? raw.image : null,
+  };
 }
 
 function newId(): string {
@@ -105,7 +142,7 @@ export async function getHistoryEntry(id: string): Promise<HistoryEntry | null> 
   try {
     const tx = db.transaction(STORE, "readonly");
     const result = await toPromise(tx.objectStore(STORE).get(id) as IDBRequest<unknown>);
-    return isEntry(result) ? result : null;
+    return normalizeEntry(result);
   } finally {
     db.close();
   }
@@ -117,7 +154,10 @@ export async function listHistoryEntries(): Promise<HistoryEntry[]> {
   try {
     const tx = db.transaction(STORE, "readonly");
     const all = await toPromise(tx.objectStore(STORE).getAll() as IDBRequest<unknown[]>);
-    return all.filter(isEntry).sort((a, b) => b.createdAt - a.createdAt);
+    return all
+      .map(normalizeEntry)
+      .filter((entry): entry is HistoryEntry => entry !== null)
+      .sort((a, b) => b.createdAt - a.createdAt);
   } finally {
     db.close();
   }
@@ -134,8 +174,9 @@ export async function updateHistoryEntry(
       const tx = db.transaction(STORE, "readwrite");
       const store = tx.objectStore(STORE);
       const existing = await toPromise(store.get(id) as IDBRequest<unknown>);
-      if (!isEntry(existing)) return false;
-      await toPromise(store.put({ ...existing, ...patch, id }));
+      const base = normalizeEntry(existing);
+      if (base === null) return false;
+      await toPromise(store.put({ ...base, ...patch }));
       return true;
     } finally {
       db.close();
@@ -178,7 +219,8 @@ export async function clearHistory(): Promise<void> {
 /**
  * Enforce retention limits: delete entries older than `RETAIN_DAYS`, then trim the oldest
  * entries until at most `MAX_ENTRIES` remain. An entry's photo is stored inside the record, so
- * deleting the record also removes its image. Best-effort — storage failures are ignored.
+ * deleting the record also removes its image. Records whose stored timestamp cannot be read are
+ * never deleted (we must not destroy history we cannot date). Best-effort — failures are ignored.
  */
 export async function cleanupHistory(now: number = Date.now()): Promise<void> {
   try {
@@ -186,18 +228,27 @@ export async function cleanupHistory(now: number = Date.now()): Promise<void> {
     try {
       const tx = db.transaction(STORE, "readwrite");
       const store = tx.objectStore(STORE);
-      const all = (await toPromise(store.getAll() as IDBRequest<unknown[]>)).filter(isEntry);
+      const stored = await toPromise(store.getAll() as IDBRequest<unknown[]>);
 
       const cutoff = now - RETAIN_MS;
-      const oldestFirst = [...all].sort((a, b) => a.createdAt - b.createdAt);
+      const dated: { id: string; createdAt: number }[] = [];
+      for (const value of stored) {
+        const entry = normalizeEntry(value);
+        const createdAt =
+          typeof value === "object" && value !== null
+            ? toTimestamp((value as Record<string, unknown>).createdAt)
+            : null;
+        if (entry !== null && createdAt !== null) dated.push({ id: entry.id, createdAt });
+      }
 
-      const expired = oldestFirst.filter((entry) => entry.createdAt < cutoff);
-      const fresh = oldestFirst.filter((entry) => entry.createdAt >= cutoff);
+      const oldestFirst = [...dated].sort((a, b) => a.createdAt - b.createdAt);
+      const expired = oldestFirst.filter((item) => item.createdAt < cutoff);
+      const fresh = oldestFirst.filter((item) => item.createdAt >= cutoff);
       const overflow = Math.max(0, fresh.length - MAX_ENTRIES);
       const trimmed = fresh.slice(0, overflow);
 
-      for (const entry of [...expired, ...trimmed]) {
-        await toPromise(store.delete(entry.id));
+      for (const item of [...expired, ...trimmed]) {
+        await toPromise(store.delete(item.id));
       }
     } finally {
       db.close();

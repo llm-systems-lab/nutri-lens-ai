@@ -5,7 +5,6 @@ from pydantic import BaseModel
 
 from app.schemas import FoodState, MatchStatus
 from app.services.usda import (
-    AMBIGUOUS_MARGIN,
     CANDIDATE_LIMIT,
     MIN_MATCH_SCORE,
     FoodMatch,
@@ -27,7 +26,6 @@ class MatchDecision(BaseModel):
     status: MatchStatus
     query: str | None = None
     match: FoodMatch | None = None
-    candidates: list[FoodMatch] = []
 
 
 class FoodMatcher:
@@ -35,11 +33,10 @@ class FoodMatcher:
 
     For each ingredient, rule-based alternative queries are generated
     (``build_query_attempts``), every alternative is searched, and the results are merged and
-    deduplicated by FDC ID. The merged pool is then scored and decided with the shared
-    ``score_candidate`` logic (name relevance, food type, state, form, specificity,
-    unrelated-food penalty). The first search result is never taken silently: a minimum score is
-    required, and near-tied candidates are reported as ambiguous. Repeated lookups for the same
-    name/state are memoized.
+    deduplicated by FDC ID. The merged pool is scored with the shared ``score_candidate`` logic
+    (name relevance, food type, state, form, specificity, unrelated-food penalty). The first
+    search result is never taken silently: a minimum score is required, and the best candidate
+    must carry a complete set of usable nutrition values. Repeated lookups are memoized.
 
     Every query attempt and the final decision emit structured DEBUG records (``usda_query`` and
     ``usda_match``) with the candidate counts, top candidates with score breakdowns, and the
@@ -51,12 +48,10 @@ class FoodMatcher:
         client: USDAClient,
         *,
         min_score: float = MIN_MATCH_SCORE,
-        ambiguous_margin: float = AMBIGUOUS_MARGIN,
         candidate_limit: int = CANDIDATE_LIMIT,
     ) -> None:
         self._client = client
         self._min_score = min_score
-        self._ambiguous_margin = ambiguous_margin
         self._candidate_limit = candidate_limit
         self._memo: dict[tuple[str, str], MatchDecision] = {}
 
@@ -76,20 +71,14 @@ class FoodMatcher:
         """Return the merged, FDC-ID-deduplicated candidate pool for an ingredient.
 
         Runs every rule-based query alternative (``build_query_attempts``) and deduplicates the
-        results by FDC ID, without making any selection decision.
+        results by FDC ID, without making any selection decision. Retained as the inspection seam
+        for the query/dedup behavior (exercised by the matcher tests) since ``match`` no longer
+        exposes the pool.
         """
         canonical = normalize_food_name(name)
         food_state = coerce_state(state)
         candidates, _, _ = self._retrieve(name, canonical, food_state)
         return candidates
-
-    def decide_from_candidates(
-        self, name: str, state: str | None, candidates: list[FoodMatch]
-    ) -> MatchDecision:
-        """Apply the deterministic decision logic to an already-retrieved candidate pool."""
-        canonical = normalize_food_name(name)
-        food_state = coerce_state(state)
-        return self._decide(name, canonical, food_state, list(candidates), {}, canonical)
 
     def _retrieve(
         self, original: str, canonical: str, state: FoodState
@@ -125,7 +114,7 @@ class FoodMatcher:
                 status=MatchStatus.UNMATCHED,
                 reason="no_candidates",
             )
-            return MatchDecision(status=MatchStatus.UNMATCHED, query=query, candidates=[])
+            return MatchDecision(status=MatchStatus.UNMATCHED, query=query)
 
         breakdowns = [explain_candidate(canonical, state, match) for match in candidates]
         order = sorted(range(len(candidates)), key=lambda i: breakdowns[i].total, reverse=True)
@@ -153,6 +142,7 @@ class FoodMatcher:
             "min_score": self._min_score,
         }
 
+        selected = ordered[0]
         if scores[0] < self._min_score:
             self._log(
                 original,
@@ -162,31 +152,21 @@ class FoodMatcher:
                 reason="below_threshold",
                 **common,
             )
-            return MatchDecision(status=MatchStatus.UNMATCHED, query=query, candidates=ordered)
+            return MatchDecision(status=MatchStatus.UNMATCHED, query=query)
 
-        runner_up = scores[1] if len(scores) > 1 else None
-        margin = (scores[0] - runner_up) if runner_up is not None else None
-
-        if (
-            runner_up is not None
-            and runner_up >= self._min_score
-            and margin is not None
-            and margin < self._ambiguous_margin
-        ):
+        if selected.nutrition_per_100g is None:
+            # The identity matched, but USDA has no complete set of usable values. We never
+            # invent gaps, so this is reported as unmatched and left to manual entry.
             self._log(
                 original,
                 state,
                 query,
-                status=MatchStatus.AMBIGUOUS,
-                reason="insufficient_margin",
-                runner_up_score=runner_up,
-                margin=margin,
-                ambiguous_margin=self._ambiguous_margin,
+                status=MatchStatus.UNMATCHED,
+                reason="no_nutrition",
                 **common,
             )
-            return MatchDecision(status=MatchStatus.AMBIGUOUS, query=query, candidates=ordered)
+            return MatchDecision(status=MatchStatus.UNMATCHED, query=query)
 
-        selected = ordered[0]
         matched_query = origins.get(selected.fdc_id, query)
         self._log(
             original,
@@ -194,13 +174,9 @@ class FoodMatcher:
             matched_query,
             status=MatchStatus.MATCHED,
             reason="matched",
-            runner_up_score=runner_up,
-            margin=margin,
             **common,
         )
-        return MatchDecision(
-            status=MatchStatus.MATCHED, query=matched_query, match=selected, candidates=ordered
-        )
+        return MatchDecision(status=MatchStatus.MATCHED, query=matched_query, match=selected)
 
     @staticmethod
     def _log_query(original: str, state: FoodState, query: str, candidate_count: int) -> None:

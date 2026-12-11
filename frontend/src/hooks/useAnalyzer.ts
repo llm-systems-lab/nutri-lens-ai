@@ -6,6 +6,7 @@ import {
   type AnalysisErrorKind,
   type AnalysisResult,
 } from "../api";
+import { ensureIngredientIds, recalcResult } from "../lib/recalculate";
 import { useObjectUrl } from "./useObjectUrl";
 
 export type AnalyzeStatus = "idle" | "loading" | "error" | "done";
@@ -35,8 +36,11 @@ export function useAnalyzer() {
     setErrorKind(null);
     setResult(null);
     try {
-      const data = await analyzeImage(target);
-      setResult(data);
+      // The vision agent returns the complete initial analysis, including its own nutrition
+      // estimates. It is preserved exactly as returned; the only deterministic work here is
+      // scaling those per-100 g estimates to totals for the given weights.
+      const analyzed = await analyzeImage(target);
+      setResult(recalcResult(ensureIngredientIds(analyzed)));
       setStatus("done");
     } catch (err) {
       if (err instanceof AnalysisRequestError) {

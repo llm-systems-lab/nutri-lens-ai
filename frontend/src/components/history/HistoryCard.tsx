@@ -5,20 +5,24 @@ import { isEditedEntry, type HistoryEntry } from "../../lib/history";
 import { LogoMark, TrashIcon } from "../icons";
 
 function entryTitle(entry: HistoryEntry): string {
-  const dishes = entry.current.dishes;
-  if (dishes.length === 0) return entry.original.filename || "Analysis";
+  const dishes = entry.current?.dishes ?? [];
+  if (dishes.length === 0) return entry.original?.filename || "Analysis";
   const first = dishes[0].name || "Dish";
   return dishes.length > 1 ? `${first} +${dishes.length - 1}` : first;
 }
 
 function formatWhen(timestamp: number): string {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return "";
   return new Intl.DateTimeFormat(undefined, {
     month: "short",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
-  }).format(new Date(timestamp));
+  }).format(date);
 }
+
+const EMPTY_NUTRITION: NutritionValues = { calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0 };
 
 const MACRO_ITEMS: { key: string; label: string; color: string; pick: (n: NutritionValues) => number }[] = [
   { key: "protein", label: "P", color: "protein.500", pick: (n) => n.protein_g },
@@ -33,7 +37,7 @@ type HistoryCardProps = {
 };
 
 export function HistoryCard({ entry, onOpen, onDelete }: HistoryCardProps) {
-  const nutrition = entry.current.nutrition;
+  const nutrition = entry.current?.nutrition ?? EMPTY_NUTRITION;
   const edited = isEditedEntry(entry);
   const title = entryTitle(entry);
 
