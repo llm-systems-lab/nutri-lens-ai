@@ -321,6 +321,72 @@ def test_roasted_potato_llm_selection_of_regular_potato_is_preserved() -> None:
     assert ingredient.matched_description == "Potato, flesh and skin, cooked, baked"
 
 
+def test_roasted_potato_selection_resolves_tied_candidates() -> None:
+    # "baked" and "boiled" score identically (within AMBIGUOUS_MARGIN), so the deterministic
+    # matcher alone would report AMBIGUOUS; the selector's pick breaks the tie.
+    responses = {
+        "roasted potato": [
+            _food(11362, "Potato, flesh and skin, cooked, baked"),
+            _food(999, "Potato, flesh and skin, cooked, boiled"),
+        ]
+    }
+    result = _analyze(
+        _single_dish("roasted potato", "cooked"),
+        responses,
+        selection=_selection([(0, 11362)]),
+    )
+
+    ingredient = result.dishes[0].ingredients[0]
+    assert ingredient.match_status is MatchStatus.MATCHED
+    assert ingredient.matched_fdc_id == 11362
+    assert ingredient.matched_description == "Potato, flesh and skin, cooked, baked"
+
+
+def test_roasted_potato_resolves_ambiguous_pool_and_rejects_potato_flour() -> None:
+    # Regular potatoes tie within AMBIGUOUS_MARGIN, so the deterministic matcher alone would be
+    # AMBIGUOUS. The selector's related pick resolves the tie to a regular potato; the rejected
+    # "Potato flour" pick is never matched even though it shares the "potato" token.
+    responses = {
+        "roasted potato": [
+            _food(168446, "Potato flour"),
+            _food(11362, "Potato, flesh and skin, cooked, baked"),
+            _food(999, "Potato, flesh and skin, cooked, boiled"),
+        ]
+    }
+    result = _analyze(
+        _single_dish("roasted potato", "cooked"),
+        responses,
+        selection=_selection([(0, 168446)]),
+    )
+
+    ingredient = result.dishes[0].ingredients[0]
+    assert ingredient.match_status is MatchStatus.MATCHED
+    assert ingredient.matched_fdc_id == 11362
+    assert ingredient.matched_fdc_id != 168446
+    assert ingredient.matched_description != "Potato flour"
+
+
+def test_ambiguous_pool_stays_ambiguous_for_unrelated_selection() -> None:
+    # An unrelated pick (wheat flour) neither resolves the tie nor forces a match.
+    responses = {
+        "roasted potato": [
+            _food(11362, "Potato, flesh and skin, cooked, baked"),
+            _food(999, "Potato, flesh and skin, cooked, boiled"),
+            _food(200, "Flour, wheat, white"),
+        ]
+    }
+    result = _analyze(
+        _single_dish("roasted potato", "cooked"),
+        responses,
+        selection=_selection([(0, 200)]),
+    )
+
+    ingredient = result.dishes[0].ingredients[0]
+    assert ingredient.match_status is MatchStatus.AMBIGUOUS
+    assert ingredient.matched_fdc_id is None
+    assert ingredient.nutrition is None
+
+
 def test_cooked_sausage_matches_relevant_pork_sausage() -> None:
     # A weak deterministic score must not reject a relevant LLM selection: "Pork sausage" is
     # accepted even though it scores below MIN_MATCH_SCORE on its own.

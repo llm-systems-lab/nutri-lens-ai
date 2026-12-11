@@ -223,17 +223,33 @@ class NutritionAnalyzer:
                 status=MatchStatus.MATCHED, match=selected, candidates=candidates
             )
 
-        if selected is not None:
-            # The LLM pick is neither the deterministic best nor within the ambiguity margin, so
-            # defer to the deterministic decision instead of forcing the LLM's choice.
-            return self._agent.decide_from_candidates(
-                ingredient.name, ingredient.food_state, candidates
-            )
-
-        # No usable selection id: classify without forcing a match (unchanged behavior).
         decision = self._agent.decide_from_candidates(
             ingredient.name, ingredient.food_state, candidates
         )
+
+        if (
+            selected is not None
+            and decision.status is MatchStatus.AMBIGUOUS
+            and decision.candidates
+            and _shares_food_token(ingredient.name, selected.description)
+        ):
+            # The retrieved candidates are too close for the deterministic matcher to decide
+            # (e.g. several cooked potatoes whose scores tie within the ambiguity margin). The
+            # selector's pick is a related food, so let it resolve the tie by accepting the
+            # deterministic best. The rejected pick itself is never forced, so a wrong-but-related
+            # pick such as "Potato flour" beside a regular potato still yields the potato.
+            return MatchDecision(
+                status=MatchStatus.MATCHED,
+                match=decision.candidates[0],
+                candidates=candidates,
+            )
+
+        if selected is not None:
+            # The LLM pick is neither the deterministic best nor within the ambiguity margin, so
+            # defer to the deterministic decision instead of forcing the LLM's choice.
+            return decision
+
+        # No usable selection id: classify without forcing a match (unchanged behavior).
         status = (
             MatchStatus.AMBIGUOUS
             if decision.status is MatchStatus.AMBIGUOUS
