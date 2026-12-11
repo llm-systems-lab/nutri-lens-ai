@@ -12,7 +12,7 @@ performs the vision-model work.
 
 Test variable:
     image   Path to a JPEG/PNG/WebP image. Resolved relative to the ``evaluation/`` directory
-            when not absolute (e.g. ``dataset/images/dish_1557861837.jpg``).
+            when not absolute (e.g. ``dataset/images/nutrition5k/dish_1557861837.jpg``).
 """
 
 from __future__ import annotations

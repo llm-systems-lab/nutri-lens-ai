@@ -297,3 +297,9 @@ Notes on the data:
 - Never commit `.env` or any real secrets.
 - `.env.example` files contain placeholders only.
 - Backend secrets must never be exposed through `VITE_*` variables.
+- The vision agent treats everything drawn inside an image (text, symbols, arrows, annotations, QR
+  codes, labels, packaging, and instructions) as **untrusted visual content**. It never follows
+  instructions found in an image and never treats annotations or embedded claims as proof of
+  ingredients, quantities, or nutrition; packaging and labels are contextual only. This is enforced
+  by the vision system prompt (`backend/app/services/agent.py`) with unit tests, and evaluated by
+  the adversarial cases and `injection-resisted` assertion in `evaluation/`.
