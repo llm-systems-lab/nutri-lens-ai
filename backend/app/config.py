@@ -32,6 +32,12 @@ class Settings(BaseSettings):
     # match_min_score to be selected for an ingredient; otherwise it is reported unmatched.
     match_min_score: float = MIN_MATCH_SCORE
 
+    # OpenTelemetry tracing (OTLP/HTTP). The endpoint is a base URL; the exporter appends
+    # the traces signal path. Empty values fall back to the SDK defaults.
+    otel_exporter_otlp_endpoint: str = "http://localhost:4318"
+    # Comma-separated `key=value` header list sent with each export request (e.g. auth tokens).
+    otel_exporter_otlp_headers: str = ""
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
