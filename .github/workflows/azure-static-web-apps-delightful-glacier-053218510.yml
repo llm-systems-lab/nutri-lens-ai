@@ -1,46 +1,63 @@
 name: Azure Static Web Apps CI/CD
 
+# Single production frontend deployer. It never builds the frontend: it runs only after the
+# `Frontend CI` workflow completes successfully for a push to `main`, then reuses the artifacts
+# that workflow produced (`frontend-dist` build + `frontend-deploy` flag).
+#
+# There are no PR triggers and no PR preview environments -- we use only `main`.
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    types: [opened, synchronize, reopened, closed]
-    branches:
-      - main
+  workflow_run:
+    workflows: ["Frontend CI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  # Required to download artifacts from the triggering workflow run.
+  actions: read
 
 jobs:
-  build_and_deploy_job:
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'closed')
+  deploy:
+    name: Deploy frontend to Azure SWA
+    # Only a successful push-to-main run of Frontend CI may deploy.
+    if: ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
-    name: Build and Deploy Job
     steps:
-      - uses: actions/checkout@v3
+      - name: Checkout triggering commit
+        uses: actions/checkout@v4
         with:
-          submodules: true
-          lfs: false
-      - name: Build And Deploy
-        id: builddeploy
-        uses: Azure/static-web-apps-deploy@v1
-        with:
-          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_DELIGHTFUL_GLACIER_053218510 }}
-          repo_token: ${{ secrets.GITHUB_TOKEN }} # Used for Github integrations (i.e. PR comments)
-          action: "upload"
-          ###### Repository/Build Configurations - These values can be configured to match your app requirements. ######
-          # For more information regarding Static Web App workflow configurations, please visit: https://aka.ms/swaworkflowconfig
-          app_location: "./frontend" # App source code path
-          api_location: "" # Api source code path - optional
-          output_location: "build" # Built app content directory - optional
-          ###### End of Repository/Build Configurations ######
+          ref: ${{ github.event.workflow_run.head_sha }}
 
-  close_pull_request_job:
-    if: github.event_name == 'pull_request' && github.event.action == 'closed'
-    runs-on: ubuntu-latest
-    name: Close Pull Request Job
-    steps:
-      - name: Close Pull Request
-        id: closepullrequest
+      # Reuse the CI build -- no rebuild during deployment.
+      - name: Download frontend build
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # Reuse the CI deploy decision (was `frontend/**` part of the push?).
+      - name: Download deploy flag
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-deploy
+          path: .frontend-deploy
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Read deploy flag
+        id: flag
+        run: echo "deploy=$(cat .frontend-deploy/deploy.txt)" >> "$GITHUB_OUTPUT"
+
+      # Deploy only when the triggering push actually changed frontend/**.
+      - name: Deploy to Azure Static Web Apps
+        if: ${{ steps.flag.outputs.deploy == 'true' }}
         uses: Azure/static-web-apps-deploy@v1
         with:
           azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_DELIGHTFUL_GLACIER_053218510 }}
-          action: "close"
+          action: upload
+          # Prebuilt output from Frontend CI; do not build here.
+          app_location: "frontend/dist"
+          output_location: ""
+          skip_app_build: true

@@ -1,0 +1,120 @@
+name: Frontend CI
+
+# CI-only pipeline for the frontend. It NEVER deploys. The Azure Static Web Apps workflow
+# (`azure-static-web-apps-delightful-glacier-053218510.yml`) is the single production deployer
+# and reuses the artifacts produced here.
+#
+# Path-based triggers:
+#   frontend/**          -> run CI and request a deploy (frontend-deploy flag = true)
+#   CI-only shared files  -> run CI, do NOT request a deploy (flag = false)
+#       .github/workflows/**, README.md, AGENTS.md, docker-compose.yml
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/**"
+      - "README.md"
+      - "AGENTS.md"
+      - "docker-compose.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/**"
+      - "README.md"
+      - "AGENTS.md"
+      - "docker-compose.yml"
+
+concurrency:
+  group: frontend-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Records whether this run should deploy: only `frontend/**` changes request a deploy.
+  changes:
+    name: Detect changed areas
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    outputs:
+      deploy: ${{ steps.filter.outputs.deploy }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Filter changed paths
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            deploy:
+              - 'frontend/**'
+      - name: Write deploy flag
+        run: |
+          mkdir -p .frontend-deploy
+          echo "${{ steps.filter.outputs.deploy }}" > .frontend-deploy/deploy.txt
+          echo "frontend-deploy flag: ${{ steps.filter.outputs.deploy }}"
+      - name: Upload deploy flag
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-deploy
+          path: .frontend-deploy/deploy.txt
+          retention-days: 1
+
+  ci:
+    name: "Frontend CI (Yarn: lint + typecheck + test + build + Docker build)"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Node version is pinned once in `frontend/.nvmrc` (24), which also supports
+      # `yarn test` (`node --test tests/*.test.ts`, needs Node >= 22.6 for type stripping).
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: yarn
+          cache-dependency-path: frontend/yarn.lock
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: yarn install --frozen-lockfile
+
+      - name: Lint / typecheck
+        working-directory: frontend
+        run: yarn lint
+
+      - name: Test
+        working-directory: frontend
+        run: yarn test
+
+      # Build ONCE. The compiled output (including frontend/public/staticwebapp.config.json) is
+      # uploaded as an artifact and reused by the Azure workflow -- never rebuilt at deploy time.
+      - name: Build
+        working-directory: frontend
+        env:
+          # Repository variable (not a secret): the public base URL of the Render backend.
+          # Required for a real deployment build; PR builds may omit it (they never deploy).
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && [ -z "$VITE_API_URL" ]; then
+            echo "::error::VITE_API_URL repository variable is not set"
+            exit 1
+          fi
+          yarn build
+
+      # Build validation only -- the frontend is never deployed from a Docker image.
+      - name: Validate frontend Docker build
+        run: docker build -t nutri-lens-frontend:ci ./frontend
+
+      - name: Upload frontend build
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          retention-days: 1

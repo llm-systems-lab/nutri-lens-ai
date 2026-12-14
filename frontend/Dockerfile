@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
 
 # --- Build stage: compile the Vite app with Yarn (unchanged workflow) ---
-FROM node:20-alpine AS build
+# Node version matches the pin in frontend/.nvmrc and the CI workflow (Node 24).
+FROM node:24-alpine AS build
 
 WORKDIR /app
 

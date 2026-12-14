@@ -27,6 +27,11 @@ original AI analysis and any subsequent user edits are preserved in history.
 
 There is no persistence on the backend; history lives in the browser (IndexedDB).
 
+## Live Demo
+
+- Frontend: <https://delightful-glacier-053218510.3.azurestaticapps.net>
+- Backend API: <https://nutri-lens-ai-she4.onrender.com> — health at `/health`, interactive API docs at `/docs`
+
 ## Architecture
 
 NutriLens AI is a two-service monorepo:
@@ -186,7 +191,7 @@ Then open <http://localhost:5173>. The API is also reachable directly at
 
 How it fits together:
 
-- `frontend/Dockerfile` — multi-stage build: `node:20-alpine` runs `yarn build` (the Yarn
+- `frontend/Dockerfile` — multi-stage build: `node:24-alpine` runs `yarn build` (the Yarn
   workflow is unchanged), then nginx serves the static `dist/` output.
 - `backend/Dockerfile` — multi-stage build: dependencies are installed with
   `uv sync --frozen` (the uv workflow is unchanged) into a virtualenv that is copied into the
@@ -341,6 +346,85 @@ Notes on the data:
 | Test              | `uv run pytest`                      | —               |
 | Build             | —                                    | `yarn build`    |
 | Preview build     | —                                    | `yarn preview`  |
+
+## CI/CD
+
+GitHub Actions workflows live in `.github/workflows/`. Only the `main` branch drives
+deployment; secrets are never printed (they are passed through environment variables and masked in
+logs).
+
+The project has two **independent, path-based** CI pipelines. Shared files that are not application
+code still run CI (to validate the change) but never request a deployment. For the frontend, CI lives
+in `frontend.yml` and **deployment** is handled by the separate, Azure-generated
+`azure-static-web-apps-delightful-glacier-053218510.yml` workflow, which reuses the CI artifacts.
+The backend deploys from `backend.yml` itself.
+
+| Changed paths | Runs CI | Deploy |
+| ------------- | ------- | ------ |
+| `backend/**` | `backend.yml` | Render (backend), via `backend.yml` |
+| `frontend/**` | `frontend.yml` | Azure Static Web Apps (frontend), via the Azure workflow |
+| `evaluation/**` | `backend.yml` | **none** — backend CI + Promptfoo regression tests only |
+| `.github/workflows/**`, `README.md`, `AGENTS.md`, `docker-compose.yml` | **both** | **none** — CI only |
+| Other shared application files (none currently) | both | both |
+| Changes in both `backend/**` and `frontend/**` | both | both |
+
+| Workflow | Trigger | What it does |
+| -------- | ------- | ------------ |
+| `backend.yml` | push/PR to `main` touching `backend/**`, `evaluation/**`, or the CI-only shared files | Backend `uv run ruff check .` + `uv run pytest` + evaluation regression tests + backend Docker build validation. On a `main` push, deploys to Render via a **Deploy Hook** only when `backend/**` changed. |
+| `frontend.yml` (`Frontend CI`) | push/PR to `main` touching `frontend/**` or the CI-only shared files | **CI only — never deploys.** `yarn lint` + `yarn test` + `yarn build` (Node pinned in `frontend/.nvmrc`) + frontend Docker build validation. Builds the app **once** and uploads two artifacts: `frontend-dist` (the compiled `frontend/dist`, including the SPA config) and `frontend-deploy` (a `true`/`false` flag = did `frontend/**` change?). |
+| `azure-static-web-apps-delightful-glacier-053218510.yml` | `workflow_run` — after `Frontend CI` completes successfully for a push to `main` | **The single frontend deployer.** Downloads `frontend-dist` and `frontend-deploy` from the exact triggering run, and deploys to **Azure Static Web Apps** (no rebuild) only when the flag is `true`. No PR triggers, no PR previews. |
+| `evaluate.yml` | manual (`workflow_dispatch`) | Boots the repo's backend, runs `npx promptfoo eval --share`, uploading results to the Promptfoo **Cloud** dashboard. |
+| `redteam.yml` | manual (`workflow_dispatch`) | Boots the repo's backend, runs `npx promptfoo redteam run` (config `sharing: true`), uploading the scan to Promptfoo **Cloud**. |
+
+The backend deploy runs only on a real push to `main`; the frontend deploy runs only after a
+successful `Frontend CI` run on a `main` push. The two pipelines deploy fully independently. To add a
+new shared application file that both apps depend on, add it to the `paths` lists in both
+`backend.yml` and `frontend.yml` (and the `deploy` filter used to set the `frontend-deploy` flag).
+
+### Required repository secrets
+
+Set these in **Settings → Secrets and variables → Actions → Secrets**:
+
+| Secret | Used by | Purpose |
+| ------ | ------- | ------- |
+| `GOOGLE_API_KEY` | evaluate, redteam | Gemini vision + Red Team generation/grading |
+| `USDA_API_KEY` | evaluate, redteam | USDA FoodData Central |
+| `RENDER_DEPLOY_HOOK_URL` | backend deploy | Deploy-hook URL of the Render backend service |
+| `AZURE_STATIC_WEB_APPS_API_TOKEN_DELIGHTFUL_GLACIER_053218510` | Azure frontend deploy | Azure Static Web Apps deployment token (added by Azure when the workflow was generated) |
+| `PROMPTFOO_API_KEY` | evaluate, redteam | Promptfoo Cloud sharing/dashboard upload |
+
+Set this in **Settings → Secrets and variables → Actions → Variables** (it is public, not a secret):
+
+| Variable | Used by | Value |
+| -------- | ------- | ----- |
+| `VITE_API_URL` | `frontend.yml` build | Public base URL of the deployed Render backend, e.g. `https://nutri-lens-api.onrender.com` |
+
+### Preventing duplicate deployments
+
+- **Render**: set the service's **Auto-Deploy = No**; the only trigger is the
+  `RENDER_DEPLOY_HOOK_URL` secret used by `backend.yml`.
+- **Azure Static Web Apps**: the Azure-generated workflow
+  (`azure-static-web-apps-delightful-glacier-053218510.yml`) is the **only** frontend deployer, and
+  `frontend.yml` never deploys. Keep that workflow and do not add a second deploy path.
+
+### One-time backend / frontend configuration
+
+- **Render (backend service)** environment variables: `GOOGLE_API_KEY`, `USDA_API_KEY`,
+  `CORS_ORIGINS`, `PORT=8000` (the backend `Dockerfile` binds port `8000`), and any
+  `OTEL_EXPORTER_OTLP_*` values. Health check path: `/health`.
+  - `CORS_ORIGINS` is a **comma-separated list** of browser origins allowed to call the API. The
+    frontend is served from the Static Web Apps origin and calls the Render backend **cross-origin**,
+    so set it to that origin, e.g. `CORS_ORIGINS=https://<your-app>.azurestaticapps.net`. Add
+    `http://localhost:5173` as well if you also call the deployed API from local dev. The SWA URL is
+    the frontend origin — not the Render URL, and it must match what `VITE_API_URL` points at from
+    the browser's perspective.
+- **Azure Static Web Apps (frontend)**: no build settings are needed in the portal — the Azure
+  workflow uploads the pre-built `frontend/dist` (`skip_app_build: true`). The checked-in
+  `frontend/public/staticwebapp.config.json` (copied into `dist` by the Vite build) sets the SPA
+  `navigationFallback` to `/index.html`, so client routes such as `/results` and `/history` resolve.
+
+`VITE_API_URL` is the frontend's API base URL: it is read at build time from
+`import.meta.env.VITE_API_URL` (`frontend/src/api.ts`) and mirrors `frontend/.env.example`.
 
 ## Project layout
 

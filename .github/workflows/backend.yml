@@ -1,0 +1,120 @@
+name: Backend CI/CD
+
+# Path-based pipeline for the backend (plus the shared Promptfoo regression suite).
+#
+# CI triggers vs deploy triggers are intentionally different:
+#   backend/**            -> backend CI, then deploy to Render
+#   evaluation/**         -> backend CI + Promptfoo regression tests, NO deploy
+#   CI-only shared files  -> run backend CI, NO deploy
+#       .github/workflows/**, README.md, AGENTS.md, docker-compose.yml
+#
+# "Other shared application files" (a root file both apps depend on) should be added to BOTH
+# the `paths` lists below AND to the `deploy` filter. None exist today, so the only real deploy
+# trigger for this pipeline is `backend/**`.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "evaluation/**"
+      # CI-only shared files (no deploy):
+      - ".github/workflows/**"
+      - "README.md"
+      - "AGENTS.md"
+      - "docker-compose.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "evaluation/**"
+      - ".github/workflows/**"
+      - "README.md"
+      - "AGENTS.md"
+      - "docker-compose.yml"
+
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Decides whether this run should deploy. CI-only shared files and `evaluation/**`-only
+  # changes run CI but must NOT deploy, so the deploy job is gated on the changed paths below.
+  changes:
+    name: Detect changed areas
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    outputs:
+      deploy: ${{ steps.filter.outputs.deploy }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Filter changed paths
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            deploy:
+              - 'backend/**'
+
+  ci:
+    name: "Backend CI (uv: Ruff + pytest + Docker build)"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync dependencies
+        working-directory: backend
+        run: uv sync --frozen
+
+      - name: Lint (Ruff)
+        working-directory: backend
+        run: uv run ruff check .
+
+      - name: Test (pytest)
+        working-directory: backend
+        run: uv run pytest
+
+      # Regression tests for the Promptfoo assertion logic (no live model calls).
+      - name: Evaluation regression tests
+        working-directory: backend
+        run: uv run pytest ../evaluation/tests -q
+
+      # Build validation only -- deployment is not Docker-based.
+      - name: Validate backend Docker build
+        run: docker build -t nutri-lens-backend:ci ./backend
+
+  deploy:
+    name: Deploy backend to Render
+    needs: [changes, ci]
+    # Independent deploy: waits ONLY for this pipeline's `changes` + `ci`, runs only on a
+    # real push to `main`, and skips when no deploy-relevant path changed.
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.deploy == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Render Auto-Deploy MUST be disabled so this hook is the only trigger. The hook
+      # URL is a secret: it is passed via env (never inlined into the script text) and
+      # masked in logs; curl output is discarded.
+      - name: Deploy backend to Render
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "::error::RENDER_DEPLOY_HOOK_URL secret is not set"
+            exit 1
+          fi
+          curl -fsSL -X POST --retry 3 --retry-delay 5 "$RENDER_DEPLOY_HOOK_URL" -o /dev/null
+          echo "Render deploy triggered."

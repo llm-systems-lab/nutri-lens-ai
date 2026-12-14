@@ -1,0 +1,76 @@
+name: Promptfoo Evaluation
+
+# Manual, on-demand run only. Uploads results to the Promptfoo Cloud Dashboard
+# (via `promptfoo eval --share`). Never runs during normal pushes.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    name: Promptfoo eval (Cloud share)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # Write the backend's gitignored .env from secrets. Secret values are pulled in
+      # via environment variables (never interpolated into the script text) and are
+      # masked in logs by GitHub.
+      - name: Write backend env
+        env:
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          USDA_API_KEY: ${{ secrets.USDA_API_KEY }}
+        run: |
+          cat > backend/.env <<EOF
+          APP_NAME=nutri-lens-backend
+          GEMINI_MODEL=gemini-3.5-flash-lite
+          CORS_ORIGINS=http://localhost:5173
+          GOOGLE_API_KEY=${GOOGLE_API_KEY}
+          USDA_API_KEY=${USDA_API_KEY}
+          EOF
+
+      - name: Sync backend dependencies
+        working-directory: backend
+        run: uv sync --frozen
+
+      # The provider defaults to http://localhost:8000, so evaluate this commit's backend.
+      - name: Start backend
+        working-directory: backend
+        run: |
+          nohup uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/backend.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/health > /dev/null; then echo "backend ready"; exit 0; fi
+            sleep 2
+          done
+          echo "::error::backend did not become healthy"; cat /tmp/backend.log; exit 1
+
+      - name: Install promptfoo
+        working-directory: evaluation
+        run: yarn install --frozen-lockfile
+
+      - name: Validate config
+        working-directory: evaluation
+        run: npx promptfoo validate config
+
+      - name: Run evaluation (shared to Cloud)
+        working-directory: evaluation
+        env:
+          PROMPTFOO_API_KEY: ${{ secrets.PROMPTFOO_API_KEY }}
+        run: npx promptfoo eval --share
+
+      - name: Backend log (on failure)
+        if: failure()
+        run: cat /tmp/backend.log || true
