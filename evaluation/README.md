@@ -63,6 +63,26 @@ Point at a different backend with the environment variable (default `http://loca
 NUTRILENS_API_URL=http://127.0.0.1:8000 npx promptfoo eval
 ```
 
+## Red Team evaluation (multimodal prompt injection)
+
+A separate multimodal Red Team suite (`promptfooconfig.redteam.yaml`) overlays adversarial text onto
+the Nutrition5k food photos and grades the results with deterministic assertions. It reuses the same
+backend endpoint and the same cloud upload as the regular evaluation.
+
+```bash
+cd evaluation
+yarn eval      # regular evaluation, uploaded via `promptfoo eval --share`
+yarn redteam   # Red Team run (generate + scan), uploaded via the config's `sharing: true`
+yarn all       # both workflows, in order
+```
+
+`promptfoo redteam run` has no `--share` flag, so the Red Team config sets top-level
+`sharing: true`. The generated `redteam.yaml` carries it and the scan's **evaluation results** are
+uploaded to the Promptfoo Cloud Dashboard through the same `createShareableUrl` path used by
+`promptfoo eval --share` — no separate workflow, no rerun. No `OPENAI_API_KEY` is required
+(generation/grading use Gemini via the existing `GOOGLE_API_KEY`; remote attack generation is
+disabled).
+
 ## Dataset metadata
 
 `dataset/metadata.csv` has one row per sample with these columns:

@@ -1,6 +1,8 @@
 {
   "scripts": {
-    "eval": "promptfoo eval --share"
+    "eval": "promptfoo eval --share",
+    "redteam": "PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=1 promptfoo redteam run -c promptfooconfig.redteam.yaml --env-file ../backend/.env -j 1",
+    "all": "yarn eval && yarn redteam"
   },
   "devDependencies": {
     "promptfoo": "^0.127.0"
