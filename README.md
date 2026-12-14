@@ -27,6 +27,37 @@ original AI analysis and any subsequent user edits are preserved in history.
 
 There is no persistence on the backend; history lives in the browser (IndexedDB).
 
+## Architecture
+
+NutriLens AI is a two-service monorepo:
+
+- `frontend/` — React + TypeScript + Vite (Chakra UI). Captures the photo, shows the agent's
+  analysis, and performs **all** deterministic calorie/macro arithmetic in the browser. History is
+  client-side (IndexedDB); there is no backend database.
+- `backend/` — Python + FastAPI. A stateless HTTP API that runs the vision agent and the USDA
+  lookup. Uploaded images are never persisted.
+
+Request flow:
+
+1. The browser uploads a photo to `POST /api/v1/analyze`.
+2. The backend runs a **LangChain** agent backed by **Google Gemini** (vision + structured output)
+   to identify dishes/ingredients and return its initial estimates.
+3. When an ingredient is added or renamed, the browser calls `POST /api/v1/usda/lookup`; the backend
+   queries **USDA FoodData Central** and scores/deduplicates candidates.
+4. Totals are computed in the browser from the confirmed weights and per-100 g nutrition.
+
+### Technology stack
+
+| Area             | Technology                                                              | Where                                                        |
+| ---------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Frontend         | React 18, TypeScript, Vite, Chakra UI                                   | `frontend/` (managed with **Yarn**)                          |
+| Backend          | Python 3.11, FastAPI, pydantic-settings                                | `backend/` (managed with **uv**)                             |
+| Vision agent     | LangChain + Google Gemini (`langchain-google-genai`)                    | `backend/app/services/agent.py`                              |
+| Nutrition data   | USDA FoodData Central                                                  | `backend/app/services/usda.py`, `matching.py`               |
+| Observability    | OpenTelemetry (OTLP/HTTP traces, metrics, logs) → Better Stack         | `backend/app/tracing.py`, `metrics.py`, `logging_setup.py`  |
+| Evaluation       | Promptfoo (Nutrition5k + adversarial cases)                            | `evaluation/`                                                |
+| Packaging / run  | Docker + Docker Compose (nginx frontend, uv backend)                   | `frontend/Dockerfile`, `backend/Dockerfile`, `docker-compose.yml` |
+
 ## Prerequisites
 
 - Node.js 18+ and [Yarn 1.x](https://classic.yarnpkg.com/)
@@ -70,6 +101,13 @@ key at <https://ai.google.dev/gemini-api/docs/api-key>.
 
 The configured `GEMINI_MODEL` must support image input and structured output.
 `gemini-2.5-flash` supports both.
+
+Observability exports (optional): the backend ships traces, metrics, and logs over OTLP/HTTP
+(defaults point at `http://localhost:4318`). To route them to **Better Stack** or another collector,
+set `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, and
+`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`, plus the matching `OTEL_EXPORTER_OTLP_*_HEADERS` (for example
+`authorization=Bearer <source-token>`). The header values carry credentials — keep them only in the
+gitignored `backend/.env` and never commit them.
 
 ### 2. Backend
 
