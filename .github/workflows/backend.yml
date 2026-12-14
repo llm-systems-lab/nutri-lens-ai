@@ -85,6 +85,21 @@ jobs:
         working-directory: backend
         run: uv run pytest
 
+      # The evaluation regression suite executes evaluation/strategies/overlayImage.js, which
+      # requires the evaluation Node dependencies (sharp, pulled in by promptfoo). GitHub Actions
+      # does not install these automatically, so install them (frozen, from the existing lockfile)
+      # before running the tests below.
+      - name: Set up Node (evaluation)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: yarn
+          cache-dependency-path: evaluation/yarn.lock
+
+      - name: Install evaluation dependencies
+        working-directory: evaluation
+        run: yarn install --frozen-lockfile
+
       # Regression tests for the Promptfoo assertion logic (no live model calls).
       - name: Evaluation regression tests
         working-directory: backend
