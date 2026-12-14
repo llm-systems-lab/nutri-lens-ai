@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     # Comma-separated `key=value` header list sent with each export request (e.g. auth tokens).
     otel_exporter_otlp_headers: str = ""
 
+    # OpenTelemetry metrics (OTLP/HTTP). The endpoint is a base URL; the exporter appends
+    # the metrics signal path. Empty values fall back to the SDK defaults.
+    otel_exporter_otlp_metrics_endpoint: str = "http://localhost:4318"
+    otel_exporter_otlp_metrics_headers: str = ""
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

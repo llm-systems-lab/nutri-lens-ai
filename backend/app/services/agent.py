@@ -1,14 +1,20 @@
 import base64
+import time
 from typing import Any
 
 from langchain.agents import create_agent
 from langchain.agents.structured_output import ToolStrategy
 from langchain_core.messages import HumanMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
+from opentelemetry.trace import Span, Status, StatusCode
 from pydantic import ValidationError
 
+from app import metrics
 from app.schemas import AgentOutput
 from app.services.errors import AgentError
+from app.tracing import get_tracer
+
+_tracer = get_tracer()
 
 SYSTEM_PROMPT = (
     "You are a nutrition vision assistant. First decide whether the photo contains "
@@ -103,15 +109,63 @@ class FoodVisionAgent:
                 },
             ]
         )
-        try:
-            state = self._agent.invoke({"messages": [message]})
-        except Exception as exc:  # noqa: BLE001 - surface any model/runtime failure uniformly
-            raise AgentError(f"Vision agent failed: {exc}") from exc
+        with _tracer.start_as_current_span(
+            "gemini.image_analysis", record_exception=False, set_status_on_exception=False
+        ) as span:
+            # Safe attributes only: never prompts, images, or API keys.
+            span.set_attribute("gen_ai.provider.name", "google")
+            span.set_attribute("gen_ai.operation.name", "image_analysis")
+            gemini_start = time.perf_counter()
+            try:
+                state = self._agent.invoke({"messages": [message]})
+            except Exception as exc:  # noqa: BLE001 - surface any model/runtime failure uniformly
+                span.record_exception(exc)
+                span.set_status(Status(StatusCode.ERROR))
+                raise AgentError(f"Vision agent failed: {exc}") from exc
+            finally:
+                metrics.gemini_duration.record(time.perf_counter() - gemini_start)
+
+            self._record_token_usage(span, state)
 
         structured = self._extract_structured(state)
         if structured is None:
             raise AgentError("Vision agent did not return a structured result.")
         return structured
+
+    @staticmethod
+    def _record_token_usage(span: Span, state: Any) -> None:
+        """Record Gemini token usage from the response, when the model reports it.
+
+        Usage lives on the response's LangChain ``AIMessage.usage_metadata`` (a dict with
+        ``input_tokens``/``output_tokens``). When it is missing, no attributes are set.
+        """
+        usage = FoodVisionAgent._extract_usage(state)
+        if usage is None:
+            return
+        input_tokens, output_tokens = usage
+        span.set_attribute("gen_ai.usage.input_tokens", input_tokens)
+        span.set_attribute("gen_ai.usage.output_tokens", output_tokens)
+
+    @staticmethod
+    def _extract_usage(state: Any) -> tuple[int, int] | None:
+        """Return ``(input_tokens, output_tokens)`` from the latest message reporting usage."""
+        if isinstance(state, dict):
+            messages = state.get("messages")
+        else:
+            messages = getattr(state, "messages", None)
+        if not messages:
+            return None
+
+        for message in reversed(messages):
+            usage = getattr(message, "usage_metadata", None)
+            if not usage:
+                continue
+            input_tokens = usage.get("input_tokens")
+            output_tokens = usage.get("output_tokens")
+            if input_tokens is None or output_tokens is None:
+                continue
+            return int(input_tokens), int(output_tokens)
+        return None
 
     @staticmethod
     def _extract_structured(state: Any) -> AgentOutput | None:

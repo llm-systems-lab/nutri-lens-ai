@@ -1,3 +1,6 @@
+import time
+
+from app import metrics
 from app.schemas import (
     AgentOutput,
     AnalysisResult,
@@ -32,22 +35,30 @@ class NutritionAnalyzer:
         self._agent = agent
 
     def analyze(self, *, image: bytes, content_type: str, filename: str) -> AnalysisResult:
-        output: AgentOutput = self._agent.identify(image, content_type)
+        metrics.analysis_requests.add(1)
+        start = time.perf_counter()
+        try:
+            output: AgentOutput = self._agent.identify(image, content_type)
 
-        # Stop immediately for non-food images: nothing to review.
-        if not output.is_food_image:
-            reason = (output.rejection_reason or "").strip() or DEFAULT_REJECTION_REASON
-            raise NotFoodImageError(reason)
+            # Stop immediately for non-food images: nothing to review.
+            if not output.is_food_image:
+                reason = (output.rejection_reason or "").strip() or DEFAULT_REJECTION_REASON
+                raise NotFoodImageError(reason)
 
-        dishes = [
-            AnalyzedDish(
-                name=dish.name,
-                ingredients=[self._build_ingredient(item) for item in dish.ingredients],
-            )
-            for dish in output.dishes
-        ]
+            dishes = [
+                AnalyzedDish(
+                    name=dish.name,
+                    ingredients=[self._build_ingredient(item) for item in dish.ingredients],
+                )
+                for dish in output.dishes
+            ]
 
-        return AnalysisResult(filename=filename, content_type=content_type, dishes=dishes)
+            return AnalysisResult(filename=filename, content_type=content_type, dishes=dishes)
+        except Exception as exc:
+            metrics.analysis_errors.add(1, {"error.type": type(exc).__name__})
+            raise
+        finally:
+            metrics.analysis_duration.record(time.perf_counter() - start)
 
     @staticmethod
     def _build_ingredient(ingredient) -> AnalyzedIngredient:

@@ -5,17 +5,20 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
+from app.metrics import configure_metrics
 from app.routers import analyze, lookup
 from app.tracing import configure_tracing
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    provider = configure_tracing(app)
+    tracer_provider = configure_tracing(app)
+    meter_provider = configure_metrics()
     try:
         yield
     finally:
-        provider.shutdown()
+        meter_provider.shutdown()
+        tracer_provider.shutdown()
 
 
 app = FastAPI(title="NutriLens AI API", version="0.1.0", lifespan=lifespan)

@@ -1,15 +1,21 @@
 import logging
 import math
 import re
+import time
 from typing import Any
 
 import httpx
+from opentelemetry.trace import Status, StatusCode
 from pydantic import BaseModel
 
+from app import metrics
 from app.schemas import FoodState, NutritionValues
 from app.services.errors import USDAApiError
+from app.tracing import get_tracer
 
 logger = logging.getLogger(__name__)
+
+_tracer = get_tracer()
 
 # USDA FoodData Central nutrient identifiers (values in search results are per 100 g).
 NUTRIENT_ENERGY_KCAL = 1008
@@ -472,6 +478,24 @@ class USDAClient:
         self._client = client or httpx.Client(timeout=timeout)
 
     def search(
+        self, query: str, *, state: FoodState | str | None = None, limit: int = 5
+    ) -> list[FoodMatch]:
+        with _tracer.start_as_current_span(
+            "usda.food_lookup", record_exception=False, set_status_on_exception=False
+        ) as span:
+            # Safe attribute only: never the query, full responses, or the API key.
+            span.set_attribute("operation.name", "food_lookup")
+            lookup_start = time.perf_counter()
+            try:
+                return self._search(query, state=state, limit=limit)
+            except USDAApiError as exc:
+                span.record_exception(exc)
+                span.set_status(Status(StatusCode.ERROR))
+                raise
+            finally:
+                metrics.usda_lookup_duration.record(time.perf_counter() - lookup_start)
+
+    def _search(
         self, query: str, *, state: FoodState | str | None = None, limit: int = 5
     ) -> list[FoodMatch]:
         if not self._api_key:
