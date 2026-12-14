@@ -129,6 +129,46 @@ also removes its image. Records are read back defensively: entries saved by earl
 single analysis payload (`result`) or a string/Date timestamp are normalized on read instead of
 being dropped, so previously saved history keeps displaying.
 
+### 4. Docker (optional)
+
+Run the whole stack with Docker Compose. This builds a production bundle of the frontend (served
+by nginx) and the FastAPI backend (managed with **uv**), wired together on a shared Compose
+network.
+
+Prerequisite: [Docker](https://docs.docker.com/get-docker/) with the Compose plugin
+(`docker compose`).
+
+```bash
+cp backend/.env.example backend/.env   # fill in GOOGLE_API_KEY, USDA_API_KEY, ...
+docker compose up --build
+```
+
+Then open <http://localhost:5173>. The API is also reachable directly at
+<http://localhost:8000> (health: <http://localhost:8000/health>).
+
+How it fits together:
+
+- `frontend/Dockerfile` — multi-stage build: `node:20-alpine` runs `yarn build` (the Yarn
+  workflow is unchanged), then nginx serves the static `dist/` output.
+- `backend/Dockerfile` — multi-stage build: dependencies are installed with
+  `uv sync --frozen` (the uv workflow is unchanged) into a virtualenv that is copied into the
+  slim runtime image.
+- `docker-compose.yml` — starts both services on one network. The browser talks to nginx on
+  port `5173`; nginx proxies `/api/` and `/health` to the `backend` service over the Compose
+  network, so no backend host is baked into the frontend build.
+- Backend secrets (`GOOGLE_API_KEY`, `USDA_API_KEY`, …) are passed at **runtime** as
+  environment variables from `backend/.env`; the `.env` file is never copied into any image
+  (see the `.dockerignore` files).
+
+Stop the stack:
+
+```bash
+docker compose down
+```
+
+Because the builds use the existing `yarn.lock` and `uv.lock`, the local Yarn and uv workflows
+described above are unaffected.
+
 ## API
 
 | Method | Path               | Description                                                  |
@@ -270,7 +310,10 @@ Notes on the data:
 .
 ├── .gitignore
 ├── AGENTS.md           # conventions for contributors and agents
+├── docker-compose.yml  # runs the frontend + backend services together
 ├── backend/            # FastAPI service (uv)
+│   ├── .dockerignore
+│   ├── Dockerfile      # uv-based multi-stage build
 │   ├── .env.example    # backend env template
 │   ├── .env            # backend local values (gitignored)
 │   ├── app/
@@ -284,6 +327,9 @@ Notes on the data:
 │   └── pyproject.toml
 ├── evaluation/         # optional promptfoo harness (see evaluation/README.md)
 └── frontend/           # React + TS + Vite (Yarn)
+    ├── .dockerignore
+    ├── Dockerfile      # Yarn build + nginx serve
+    ├── nginx.conf      # serves the SPA and proxies /api to the backend
     ├── .env.example    # frontend env template
     ├── .env            # frontend local values (gitignored)
     ├── src/

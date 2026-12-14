@@ -1,0 +1,37 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    # Backend secrets are injected as environment variables at runtime from the
+    # local, gitignored backend/.env. It is never copied into the image (see
+    # backend/.dockerignore). Override any value here if needed.
+    env_file:
+      - ./backend/.env
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Empty base keeps the client's API calls relative, so the browser hits
+        # nginx on this origin and nginx proxies /api and /health to `backend`
+        # over the Compose network.
+        VITE_API_URL: ""
+    ports:
+      - "5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped

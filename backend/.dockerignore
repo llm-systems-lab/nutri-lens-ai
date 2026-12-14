@@ -1,0 +1,28 @@
+# Virtualenv and caches (recreated inside the image)
+.venv
+venv
+__pycache__
+*.py[cod]
+*.egg-info
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.uv
+
+# Local env files / secrets — supplied at runtime, never baked into the image
+.env
+.env.*
+
+# Tests and tooling not needed to run the service
+tests
+
+# Editors / OS
+.DS_Store
+.vscode
+.idea
+
+# VCS and tooling
+.git
+.gitignore
+Dockerfile
+.dockerignore
