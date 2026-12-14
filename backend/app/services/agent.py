@@ -1,4 +1,5 @@
 import base64
+import logging
 import time
 from typing import Any
 
@@ -13,6 +14,8 @@ from app import metrics
 from app.schemas import AgentOutput
 from app.services.errors import AgentError
 from app.tracing import get_tracer
+
+logger = logging.getLogger(__name__)
 
 _tracer = get_tracer()
 
@@ -121,11 +124,17 @@ class FoodVisionAgent:
             except Exception as exc:  # noqa: BLE001 - surface any model/runtime failure uniformly
                 span.record_exception(exc)
                 span.set_status(Status(StatusCode.ERROR))
+                logger.error(
+                    "gemini image analysis failed",
+                    extra={"event": "gemini.failure", "error.type": type(exc).__name__},
+                )
                 raise AgentError(f"Vision agent failed: {exc}") from exc
             finally:
                 metrics.gemini_duration.record(time.perf_counter() - gemini_start)
 
-            self._record_token_usage(span, state)
+            usage = self._extract_usage(state)
+            self._record_token_usage(span, usage)
+            self._log_gemini_success(usage)
 
         structured = self._extract_structured(state)
         if structured is None:
@@ -133,18 +142,26 @@ class FoodVisionAgent:
         return structured
 
     @staticmethod
-    def _record_token_usage(span: Span, state: Any) -> None:
-        """Record Gemini token usage from the response, when the model reports it.
+    def _record_token_usage(span: Span, usage: tuple[int, int] | None) -> None:
+        """Record Gemini token usage on the span, when the model reports it.
 
-        Usage lives on the response's LangChain ``AIMessage.usage_metadata`` (a dict with
+        Usage comes from the response's LangChain ``AIMessage.usage_metadata`` (a dict with
         ``input_tokens``/``output_tokens``). When it is missing, no attributes are set.
         """
-        usage = FoodVisionAgent._extract_usage(state)
         if usage is None:
             return
         input_tokens, output_tokens = usage
         span.set_attribute("gen_ai.usage.input_tokens", input_tokens)
         span.set_attribute("gen_ai.usage.output_tokens", output_tokens)
+
+    @staticmethod
+    def _log_gemini_success(usage: tuple[int, int] | None) -> None:
+        """Emit a structured success log, including token counts when available."""
+        extra: dict[str, Any] = {"event": "gemini.success"}
+        if usage is not None:
+            extra["gen_ai.usage.input_tokens"] = usage[0]
+            extra["gen_ai.usage.output_tokens"] = usage[1]
+        logger.info("gemini image analysis succeeded", extra=extra)
 
     @staticmethod
     def _extract_usage(state: Any) -> tuple[int, int] | None:

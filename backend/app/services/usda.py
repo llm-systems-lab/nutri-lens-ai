@@ -487,11 +487,18 @@ class USDAClient:
             span.set_attribute("operation.name", "food_lookup")
             lookup_start = time.perf_counter()
             try:
-                return self._search(query, state=state, limit=limit)
+                matches = self._search(query, state=state, limit=limit)
             except USDAApiError as exc:
                 span.record_exception(exc)
                 span.set_status(Status(StatusCode.ERROR))
+                logger.error(
+                    "usda lookup failed",
+                    extra={"event": "usda.lookup.failure", "error.type": type(exc).__name__},
+                )
                 raise
+            else:
+                logger.info("usda lookup succeeded", extra={"event": "usda.lookup.success"})
+                return matches
             finally:
                 metrics.usda_lookup_duration.record(time.perf_counter() - lookup_start)
 

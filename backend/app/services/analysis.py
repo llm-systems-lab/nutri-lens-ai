@@ -1,3 +1,4 @@
+import logging
 import time
 
 from app import metrics
@@ -9,6 +10,8 @@ from app.schemas import (
 )
 from app.services.agent import FoodVisionAgent
 from app.services.errors import NotFoodImageError
+
+logger = logging.getLogger(__name__)
 
 # Used when the model rejects an image but does not supply a reason.
 DEFAULT_REJECTION_REASON = (
@@ -53,9 +56,17 @@ class NutritionAnalyzer:
                 for dish in output.dishes
             ]
 
+            logger.info(
+                "analysis succeeded",
+                extra={"event": "analysis.success", "analysis.dish.count": len(dishes)},
+            )
             return AnalysisResult(filename=filename, content_type=content_type, dishes=dishes)
         except Exception as exc:
             metrics.analysis_errors.add(1, {"error.type": type(exc).__name__})
+            logger.error(
+                "analysis failed",
+                extra={"event": "analysis.failure", "error.type": type(exc).__name__},
+            )
             raise
         finally:
             metrics.analysis_duration.record(time.perf_counter() - start)

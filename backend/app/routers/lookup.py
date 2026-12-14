@@ -1,4 +1,3 @@
-import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -13,8 +12,6 @@ from app.schemas import (
 )
 from app.services.errors import USDAApiError
 from app.services.matching import FoodMatcher
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1", tags=["usda"])
 
@@ -33,9 +30,9 @@ async def lookup_ingredient(
     try:
         decision = await run_in_threadpool(matcher.match, request.name, request.food_state)
     except USDAApiError as exc:
-        # Log the detail server-side only: USDA errors embed the request URL, which carries the
-        # USDA API key as a query parameter, so it must never reach the client.
-        logger.warning("USDA lookup failed for %r: %s", request.name, exc)
+        # USDA errors embed the request URL, which carries the USDA API key as a query
+        # parameter, so the failure is logged (without that detail) at the USDA operation
+        # boundary in app.services.usda and never returned to the client.
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="USDA lookup failed.",

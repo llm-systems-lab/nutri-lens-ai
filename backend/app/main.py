@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
+from app.logging_setup import configure_logging
 from app.metrics import configure_metrics
 from app.routers import analyze, lookup
 from app.tracing import configure_tracing
@@ -14,9 +15,11 @@ from app.tracing import configure_tracing
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     tracer_provider = configure_tracing(app)
     meter_provider = configure_metrics()
+    logger_provider = configure_logging()
     try:
         yield
     finally:
+        logger_provider.shutdown()
         meter_provider.shutdown()
         tracer_provider.shutdown()
 

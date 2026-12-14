@@ -43,6 +43,11 @@ class Settings(BaseSettings):
     otel_exporter_otlp_metrics_endpoint: str = "http://localhost:4318"
     otel_exporter_otlp_metrics_headers: str = ""
 
+    # OpenTelemetry logs (OTLP/HTTP). The endpoint is a base URL; the exporter appends the
+    # logs signal path. Reuses the metrics source credentials by default.
+    otel_exporter_otlp_logs_endpoint: str = "http://localhost:4318"
+    otel_exporter_otlp_logs_headers: str = ""
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
