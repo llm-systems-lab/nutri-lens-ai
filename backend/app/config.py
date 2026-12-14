@@ -20,8 +20,8 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173"
 
     # Vision agent (Gemini via LangChain). Model must support image input, tool calling,
-    # and structured output -- gemini-2.5-flash supports all three.
-    gemini_model: str = "gemini-2.5-flash"
+    # and structured output -- gemini-3.5-flash-lite supports all three.
+    gemini_model: str = "gemini-3.5-flash-lite"
     google_api_key: str = ""
 
     # USDA FoodData Central.

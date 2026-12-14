@@ -89,7 +89,7 @@ Both `.env` files are gitignored and must never be committed.
 | `backend/.env`  | `API_HOST`      | Bind host for the API server                                      |
 | `backend/.env`  | `API_PORT`      | Bind port for the API server                                      |
 | `backend/.env`  | `CORS_ORIGINS`  | Comma-separated allowed CORS origins                              |
-| `backend/.env`  | `GEMINI_MODEL`  | Gemini model for the vision agent (default `gemini-2.5-flash`)    |
+| `backend/.env`  | `GEMINI_MODEL`  | Gemini model for the vision agent (default `gemini-3.5-flash-lite`) |
 | `backend/.env`  | `GOOGLE_API_KEY`| Google AI Studio API key for the vision agent                     |
 | `backend/.env`  | `USDA_API_KEY`  | USDA FoodData Central API key                                     |
 | `backend/.env`  | `USDA_BASE_URL` | USDA FoodData Central base URL (default `https://api.nal.usda.gov/fdc/v1`) |
@@ -105,7 +105,7 @@ Get a free USDA key at <https://fdc.nal.usda.gov/api-key-signup.html> and a Goog
 key at <https://ai.google.dev/gemini-api/docs/api-key>.
 
 The configured `GEMINI_MODEL` must support image input and structured output.
-`gemini-2.5-flash` supports both.
+`gemini-3.5-flash-lite` supports both.
 
 Observability exports (optional): the backend ships traces, metrics, and logs over OTLP/HTTP
 (defaults point at `http://localhost:4318`). To route them to **Better Stack** or another collector,
